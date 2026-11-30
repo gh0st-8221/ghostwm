@@ -343,7 +343,7 @@ static void set_xclient_fullscreen(XClient *client, int fullscreen);
 static int output_geometry(Output *output, int *width, int *height, int *x, int *y);
 static void rgba(uint32_t color, float out[4]);
 static void update_lock_backgrounds(void);
-static struct wlr_surface *scene_node_surface(struct wlr_scene_node *node);
+static struct wlr_scene_surface *scene_surface_from_node_018(struct wlr_scene_node *node);
 static void reload_config(void);
 static void update_client_decorations(Client *client);
 static void reset_idle_timer(void);
@@ -459,6 +459,11 @@ static int output_geometry(Output *output, int *width, int *height, int *x, int 
     *x = box.x;
     *y = box.y;
     return box.width > 0 && box.height > 0;
+}
+
+static struct wlr_scene_surface *scene_surface_from_node_018(struct wlr_scene_node *node) {
+    if (!node || node->type != WLR_SCENE_NODE_BUFFER) return NULL;
+    return wlr_scene_surface_try_from_buffer(wlr_scene_buffer_from_node(node));
 }
 
 static void rgba(uint32_t color, float out[4]) {
@@ -1042,11 +1047,6 @@ static double directional_score(double dx, double dy, int direction) {
     return primary > 0.5 ? primary + secondary * 2.0 : 1e30;
 }
 
-static double directional_score(double dx, double dy, int direction) {
-    double primary = direction == 0 ? -dx : direction == 1 ? dx : direction == 2 ? -dy : dy;
-    double secondary = direction < 2 ? fabs(dy) : fabs(dx);
-    return primary > 0.5 ? primary + secondary * 2.0 : 1e30;
-}
 
 static void focus_monitor_output(Output *output) {
     if (!output) return;
@@ -1057,7 +1057,7 @@ static void focus_monitor_output(Output *output) {
     wlr_cursor_warp(cursor, NULL, cx, cy);
     double sx, sy;
     struct wlr_scene_node *node = wlr_scene_node_at(&scene->tree.node, cx, cy, &sx, &sy);
-    struct wlr_scene_surface *scene_surface = node ? wlr_scene_surface_from_node(node) : NULL;
+    struct wlr_scene_surface *scene_surface = node ? scene_surface_from_node_018(node) : NULL;
     struct wlr_surface *root = scene_surface ? wlr_surface_get_root_surface(scene_surface->surface) : NULL;
     Client *client = root ? client_from_surface(root) : NULL;
     XClient *xclient = NULL;
@@ -1386,15 +1386,6 @@ static int output_index(Output *target) {
     return 0;
 }
 
-static int output_index(Output *target) {
-    int index = 0;
-    Output *output;
-    wl_list_for_each(output, &outputs, link) {
-        if (output == target) return index;
-        index++;
-    }
-    return 0;
-}
 
 static void open_menu(void) {
     if (menu_fd >= 0) return;

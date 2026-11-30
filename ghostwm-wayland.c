@@ -262,8 +262,9 @@ static Output *output_at(double lx, double ly) {
 static Client *client_from_surface(struct wlr_surface *surface) {
     Client *client;
     if (!surface) return NULL;
+    struct wlr_surface *root = wlr_surface_get_root_surface(surface);
     wl_list_for_each(client, &clients, link) {
-        if (client->xdg->base->surface == surface) return client;
+        if (client->xdg->base->surface == root) return client;
     }
     return NULL;
 }
@@ -1378,11 +1379,12 @@ static void notify_pointer_focus(uint32_t time_msec) {
     if (surface && pointer_surface != surface->surface) {
         pointer_surface = surface->surface;
         wlr_seat_pointer_notify_enter(seat, pointer_surface, sx, sy);
-        Client *client = client_from_surface(pointer_surface);
+        struct wlr_surface *root = wlr_surface_get_root_surface(pointer_surface);
+        Client *client = client_from_surface(root);
         if (client) focus_client(client);
         else {
             XClient *xclient;
-            wl_list_for_each(xclient, &xclients, link) if (xclient->surface->surface == pointer_surface) focus_xclient(xclient);
+            wl_list_for_each(xclient, &xclients, link) if (xclient->surface->surface == root) focus_xclient(xclient);
         }
     } else if (!surface && pointer_surface) {
         pointer_surface = NULL;
@@ -1425,8 +1427,9 @@ static void handle_cursor_button(struct wl_listener *listener, void *data) {
     Client *client = surface_node ? client_from_surface(surface_node->surface) : NULL;
     XClient *xclient = NULL;
     if (surface_node && !client) {
+        struct wlr_surface *root = wlr_surface_get_root_surface(surface_node->surface);
         XClient *candidate;
-        wl_list_for_each(candidate, &xclients, link) if (candidate->surface->surface == surface_node->surface) xclient = candidate;
+        wl_list_for_each(candidate, &xclients, link) if (candidate->surface->surface == root) xclient = candidate;
     }
     if (event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
         struct wlr_keyboard *keyboard = wlr_seat_get_keyboard(seat);

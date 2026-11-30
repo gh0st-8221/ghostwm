@@ -1336,6 +1336,16 @@ static int handle_menu_output(int fd, uint32_t mask, void *data) {
     return 0;
 }
 
+static int output_index(Output *target) {
+    int index = 0;
+    Output *output;
+    wl_list_for_each(output, &outputs, link) {
+        if (output == target) return index;
+        index++;
+    }
+    return 0;
+}
+
 static void open_menu(void) {
     if (menu_fd >= 0) return;
     menu_item_count = 0;
@@ -1347,7 +1357,7 @@ static void open_menu(void) {
         item->client = client;
         item->xwayland = 0;
         item->focus_order = client->focus_order;
-        snprintf(item->title, sizeof(item->title), "%s", client->xdg->title ? client->xdg->title : "Wayland window");
+        snprintf(item->title, sizeof(item->title), "[%d:%d] %s", output_index(client->output) + 1, client->workspace + 1, client->xdg->title ? client->xdg->title : "Wayland window");
     }
     XClient *xclient;
     wl_list_for_each(xclient, &xclients, link) {
@@ -1356,7 +1366,7 @@ static void open_menu(void) {
         item->client = xclient;
         item->xwayland = 1;
         item->focus_order = xclient->focus_order;
-        snprintf(item->title, sizeof(item->title), "%s", xclient->surface->title ? xclient->surface->title : "XWayland window");
+        snprintf(item->title, sizeof(item->title), "[%d:%d] %s", output_index(xclient->output) + 1, xclient->workspace + 1, xclient->surface->title ? xclient->surface->title : "XWayland window");
     }
     if (!menu_item_count) return;
     for (size_t i = 1; i < menu_item_count; i++) {

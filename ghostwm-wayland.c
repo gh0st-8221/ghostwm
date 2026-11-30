@@ -76,6 +76,7 @@ struct Keyboard {
     struct wlr_keyboard *wlr;
     struct wl_listener key;
     struct wl_listener modifiers;
+    struct wl_listener destroy;
 };
 
 struct Output {
@@ -583,6 +584,20 @@ static void keyboard_modifiers(struct wl_listener *listener, void *data) {
     wlr_seat_keyboard_notify_modifiers(seat, &keyboard->wlr->modifiers);
 }
 
+static void handle_keyboard_destroy(struct wl_listener *listener, void *data) {
+    (void)data;
+    Keyboard *state = wl_container_of(listener, state, destroy);
+    if (wlr_seat_get_keyboard(seat) == state->wlr) wlr_seat_set_keyboard(seat, NULL);
+    wl_list_remove(&state->key.link);
+    wl_list_remove(&state->modifiers.link);
+    wl_list_remove(&state->destroy.link);
+    wl_list_remove(&state->link);
+    free(state);
+    uint32_t capabilities = WL_SEAT_CAPABILITY_POINTER;
+    if (!wl_list_empty(&keyboards)) capabilities |= WL_SEAT_CAPABILITY_KEYBOARD;
+    wlr_seat_set_capabilities(seat, capabilities);
+}
+
 static void new_keyboard(struct wlr_input_device *device) {
     struct wlr_keyboard *keyboard = wlr_keyboard_from_input_device(device);
     struct xkb_context *context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
@@ -596,8 +611,10 @@ static void new_keyboard(struct wlr_input_device *device) {
     state->wlr = keyboard;
     state->key.notify = handle_key;
     state->modifiers.notify = keyboard_modifiers;
+    state->destroy.notify = handle_keyboard_destroy;
     wl_signal_add(&keyboard->events.key, &state->key);
     wl_signal_add(&keyboard->events.modifiers, &state->modifiers);
+    wl_signal_add(&keyboard->base.events.destroy, &state->destroy);
     wl_list_insert(&keyboards, &state->link);
     wlr_seat_set_keyboard(seat, keyboard);
 }

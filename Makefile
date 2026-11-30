@@ -4,7 +4,7 @@ BINDIR = $(DESTDIR)$(PREFIX)/bin
 WAYLAND_SESSIONS = $(DESTDIR)$(PREFIX)/share/wayland-sessions
 WLROOTS_PKG ?= wlroots-0.18
 CFLAGS ?= -O2
-CFLAGS += -std=c11 -Wall -Wextra -Wpedantic -DWLR_USE_UNSTABLE $(shell pkg-config --cflags $(WLROOTS_PKG) wayland-server xkbcommon)
+CFLAGS += -std=c11 -Wall -Wextra -Wpedantic -Werror=implicit-function-declaration -Werror=return-type -DWLR_USE_UNSTABLE $(shell pkg-config --cflags $(WLROOTS_PKG) wayland-server xkbcommon)
 LDLIBS = $(shell pkg-config --libs $(WLROOTS_PKG) wayland-server xkbcommon) -lm
 
 all: ghostwm-wayland

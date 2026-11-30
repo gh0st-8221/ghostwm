@@ -107,6 +107,10 @@ struct Client {
     int y;
     int width;
     int height;
+    int fx;
+    int fy;
+    int fw;
+    int fh;
     uint64_t focus_order;
     uint64_t creation_order;
 };
@@ -129,6 +133,10 @@ struct XClient {
     int y;
     int width;
     int height;
+    int fx;
+    int fy;
+    int fw;
+    int fh;
     int old_x;
     int old_y;
     int old_width;

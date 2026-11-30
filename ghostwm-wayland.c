@@ -616,7 +616,11 @@ static void toggle_minimize(Client *client) {
 }
 
 static void set_client_maximized(Client *client, int maximized) {
-    if (!client || client->maximized == maximized || client->fullscreen) return;
+    if (!client || client->fullscreen) return;
+    if (client->maximized == maximized) {
+        wlr_xdg_toplevel_set_maximized(client->xdg, maximized);
+        return;
+    }
     if (maximized) {
         client->old_x = client->x;
         client->old_y = client->y;
@@ -658,7 +662,11 @@ static void set_xclient_maximized(XClient *client, int maximized) {
 }
 
 static void set_client_fullscreen(Client *client, int fullscreen) {
-    if (!client || client->fullscreen == fullscreen) return;
+    if (!client) return;
+    if (client->fullscreen == fullscreen) {
+        wlr_xdg_toplevel_set_fullscreen(client->xdg, fullscreen);
+        return;
+    }
     if (fullscreen) {
         client->old_x = client->x;
         client->old_y = client->y;
@@ -1907,14 +1915,14 @@ static void handle_request_fullscreen(struct wl_listener *listener, void *data) 
 static void handle_toplevel_request_move(struct wl_listener *listener, void *data) {
     Client *client = wl_container_of(listener, client, request_move);
     struct wlr_xdg_toplevel_move_event *event = data;
-    if (!wlr_seat_client_validate_event_serial(event->seat, event->serial)) return;
+    if (!wlr_seat_validate_pointer_grab_serial(seat, client->xdg->base->surface, event->serial)) return;
     begin_client_drag(client, 1, 0, BTN_LEFT);
 }
 
 static void handle_toplevel_request_resize(struct wl_listener *listener, void *data) {
     Client *client = wl_container_of(listener, client, request_resize);
     struct wlr_xdg_toplevel_resize_event *event = data;
-    if (!wlr_seat_client_validate_event_serial(event->seat, event->serial)) return;
+    if (!wlr_seat_validate_pointer_grab_serial(seat, client->xdg->base->surface, event->serial)) return;
     begin_client_drag(client, 2, event->edges, BTN_LEFT);
 }
 
@@ -1944,7 +1952,7 @@ static void handle_new_toplevel(struct wl_listener *listener, void *data) {
     Client *client = calloc(1, sizeof(*client));
     if (!client) return;
     client->xdg = toplevel;
-    wlr_xdg_toplevel_set_wm_capabilities(toplevel, WLR_XDG_TOPLEVEL_WM_CAPABILITIES_WINDOW_MENU | WLR_XDG_TOPLEVEL_WM_CAPABILITIES_MAXIMIZE | WLR_XDG_TOPLEVEL_WM_CAPABILITIES_FULLSCREEN | WLR_XDG_TOPLEVEL_WM_CAPABILITIES_MINIMIZE);
+    wlr_xdg_toplevel_set_wm_capabilities(toplevel, (1 << WLR_XDG_TOPLEVEL_WM_CAPABILITIES_WINDOW_MENU) | (1 << WLR_XDG_TOPLEVEL_WM_CAPABILITIES_MAXIMIZE) | (1 << WLR_XDG_TOPLEVEL_WM_CAPABILITIES_FULLSCREEN) | (1 << WLR_XDG_TOPLEVEL_WM_CAPABILITIES_MINIMIZE));
     client->output = output_at(cursor->x, cursor->y);
     if (!client->output) client->output = first_output();
     client->workspace = client->output ? client->output->workspace : 0;

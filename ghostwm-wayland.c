@@ -221,6 +221,7 @@ static void reset_idle_timer(void);
 static void open_menu(void);
 static void reorder_outputs(void);
 static void publish_output_configuration(void);
+static int set_output_power(Output *output, int enabled);
 static Output *output_target(Output *from, const char *argument);
 static void focus_xclient(XClient *client);
 
@@ -1777,6 +1778,7 @@ static void handle_xwayland_ready(struct wl_listener *listener, void *data) {
 }
 
 static int set_output_power(Output *output, int enabled) {
+    if (!output) return 0;
     struct wlr_output_state state;
     wlr_output_state_init(&state);
     wlr_output_state_set_enabled(&state, enabled);
@@ -1996,12 +1998,16 @@ int main(void) {
     if (!xdg_shell) return 1;
     seat = wlr_seat_create(display, "seat0");
     setup_cursor();
-    output_manager_apply.notify = handle_output_manager_apply;
-    output_manager_test.notify = handle_output_manager_test;
-    wl_signal_add(&output_manager->events.apply, &output_manager_apply);
-    wl_signal_add(&output_manager->events.test, &output_manager_test);
-    power_manager_set_mode.notify = handle_power_manager_set_mode;
-    wl_signal_add(&power_manager->events.set_mode, &power_manager_set_mode);
+    if (output_manager) {
+        output_manager_apply.notify = handle_output_manager_apply;
+        output_manager_test.notify = handle_output_manager_test;
+        wl_signal_add(&output_manager->events.apply, &output_manager_apply);
+        wl_signal_add(&output_manager->events.test, &output_manager_test);
+    }
+    if (power_manager) {
+        power_manager_set_mode.notify = handle_power_manager_set_mode;
+        wl_signal_add(&power_manager->events.set_mode, &power_manager_set_mode);
+    }
     new_output.notify = handle_new_output;
     new_input.notify = handle_new_input;
     new_xdg_toplevel.notify = handle_new_toplevel;

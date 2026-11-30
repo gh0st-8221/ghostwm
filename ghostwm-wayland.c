@@ -210,7 +210,7 @@ static void arrange(Output *output) {
     wl_list_for_each(client, &clients, link) {
         int show = client->output == output && client_visible(client);
         set_client_enabled(client, show);
-        if (show && !client->fullscreen && !client->floating && count < MAX_CLIENTS) visible[count++] = client;
+        if (show && output->tiling && !client->fullscreen && !client->floating && count < MAX_CLIENTS) visible[count++] = client;
     }
     int gap = border_width * 2;
     int half = width / 2;
@@ -236,7 +236,13 @@ static void arrange(Output *output) {
     wl_list_for_each(client, &clients, link) {
         if (client->output != output || !client_visible(client)) continue;
         if (client->fullscreen) place_client(client, 0, 0, width, height);
-        else if (client->floating) {
+        else if (client->floating || !output->tiling) {
+            if (client->width < 100 || client->height < 80) {
+                client->width = clamp_int(default_width, 100, width - 40);
+                client->height = clamp_int(default_height, 80, height - 40);
+                client->x = (width - client->width) / 2;
+                client->y = (height - client->height) / 2;
+            }
             client->x = clamp_int(client->x, 0, width - 80);
             client->y = clamp_int(client->y, 0, height - 60);
             client->width = clamp_int(client->width, 100, width - client->x);
@@ -304,6 +310,12 @@ static void toggle_tiling(Output *output) {
     if (!output) return;
     output->tiling = !output->tiling;
     arrange(output);
+}
+
+static void toggle_floating(Client *client) {
+    if (!client) return;
+    client->floating = !client->floating;
+    arrange(client->output);
 }
 
 static void move_to_workspace(Client *client, int workspace) {
@@ -503,6 +515,7 @@ static void execute_command(const char *command) {
     if (!strcmp(command, "fullscreen")) toggle_fullscreen(client);
     else if (!strcmp(command, "minimize")) toggle_minimize(client);
     else if (!strcmp(command, "toggle-tiling")) toggle_tiling(output);
+    else if (!strcmp(command, "toggle-floating")) toggle_floating(client);
     else if (!strcmp(command, "close-window")) {
         if (client) wlr_xdg_toplevel_send_close(client->xdg);
     } else if (!strcmp(command, "alt-tab")) {

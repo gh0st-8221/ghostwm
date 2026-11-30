@@ -740,6 +740,10 @@ static void handle_new_output(struct wl_listener *listener, void *data) {
     snprintf(output->name, sizeof(output->name), "%s", wlr->name);
     wl_list_insert(&outputs, &output->link);
     wlr_output_layout_add_auto(output_layout, wlr);
+    if (default_monitor[0] && !strcmp(default_monitor, output->name)) {
+        int width, height, x, y;
+        if (output_geometry(output, &width, &height, &x, &y)) wlr_cursor_warp(cursor, NULL, x + width / 2.0, y + height / 2.0);
+    }
     output->tree = wlr_scene_tree_create(&scene->tree);
     output->frame.notify = handle_output_frame;
     output->request_state.notify = handle_output_request_state;

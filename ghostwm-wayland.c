@@ -35,6 +35,7 @@
 
 typedef struct Client Client;
 typedef struct Output Output;
+typedef struct Keyboard Keyboard;
 
 struct Client {
     struct wl_list link;
@@ -55,6 +56,13 @@ struct Client {
     int width;
     int height;
     uint64_t focus_order;
+};
+
+struct Keyboard {
+    struct wl_list link;
+    struct wlr_keyboard *wlr;
+    struct wl_listener key;
+    struct wl_listener modifiers;
 };
 
 struct Output {
@@ -97,6 +105,7 @@ static struct wl_listener cursor_axis;
 static struct wl_listener cursor_frame;
 static struct wl_list outputs;
 static struct wl_list clients;
+static struct wl_list keyboards;
 static Client *focused;
 static uint64_t focus_counter;
 static int workspace_count = 4;
@@ -548,10 +557,9 @@ static void handle_key(struct wl_listener *listener, void *data) {
 
 static void keyboard_modifiers(struct wl_listener *listener, void *data) {
     (void)data;
-    struct wlr_input_device *device = wl_container_of(listener, device, events);
-    struct wlr_keyboard *keyboard = wlr_keyboard_from_input_device(device);
-    wlr_seat_set_keyboard(seat, device);
-    wlr_seat_keyboard_notify_modifiers(seat, &keyboard->modifiers);
+    Keyboard *keyboard = wl_container_of(listener, keyboard, modifiers);
+    wlr_seat_set_keyboard(seat, keyboard->wlr);
+    wlr_seat_keyboard_notify_modifiers(seat, &keyboard->wlr->modifiers);
 }
 
 static void new_keyboard(struct wlr_input_device *device) {
@@ -562,13 +570,15 @@ static void new_keyboard(struct wlr_input_device *device) {
     xkb_keymap_unref(keymap);
     xkb_context_unref(context);
     wlr_keyboard_set_repeat_info(keyboard, 25, 600);
-    struct wl_listener *key = calloc(1, sizeof(*key));
-    struct wl_listener *mods = calloc(1, sizeof(*mods));
-    key->notify = handle_key;
-    mods->notify = keyboard_modifiers;
-    wl_signal_add(&keyboard->events.key, key);
-    wl_signal_add(&keyboard->events.modifiers, mods);
-    wlr_seat_set_keyboard(seat, device);
+    Keyboard *state = calloc(1, sizeof(*state));
+    if (!state) return;
+    state->wlr = keyboard;
+    state->key.notify = handle_key;
+    state->modifiers.notify = keyboard_modifiers;
+    wl_signal_add(&keyboard->events.key, &state->key);
+    wl_signal_add(&keyboard->events.modifiers, &state->modifiers);
+    wl_list_insert(&keyboards, &state->link);
+    wlr_seat_set_keyboard(seat, keyboard);
 }
 
 static void handle_new_input(struct wl_listener *listener, void *data) {
@@ -577,7 +587,7 @@ static void handle_new_input(struct wl_listener *listener, void *data) {
     if (device->type == WLR_INPUT_DEVICE_KEYBOARD) new_keyboard(device);
     else wlr_cursor_attach_input_device(cursor, device);
     uint32_t capabilities = WL_SEAT_CAPABILITY_POINTER;
-    if (seat->keyboard_state.keyboard) capabilities |= WL_SEAT_CAPABILITY_KEYBOARD;
+    if (!wl_list_empty(&keyboards)) capabilities |= WL_SEAT_CAPABILITY_KEYBOARD;
     wlr_seat_set_capabilities(seat, capabilities);
 }
 
@@ -788,6 +798,7 @@ int main(void) {
     wlr_log_init(WLR_INFO, NULL);
     wl_list_init(&outputs);
     wl_list_init(&clients);
+    wl_list_init(&keyboards);
     load_config();
     display = wl_display_create();
     if (!display) return 1;

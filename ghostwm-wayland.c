@@ -14,6 +14,8 @@
 #include <wlr/types/wlr_keyboard.h>
 #include <wlr/types/wlr_input_device.h>
 #include <wlr/types/wlr_pointer.h>
+#include <wlr/types/wlr_seat.h>
+#include <wlr/types/wlr_xcursor_manager.h>
 #include <wlr/util/log.h>
 #include <wlr/xwayland.h>
 #include <xkbcommon/xkbcommon.h>
@@ -139,6 +141,7 @@ static struct wlr_scene *scene;
 static struct wlr_xdg_shell *xdg_shell;
 static struct wlr_seat *seat;
 static struct wlr_cursor *cursor;
+static struct wlr_xcursor_manager *cursor_manager;
 static struct wlr_xwayland *xwayland;
 static struct wl_listener new_output;
 static struct wl_listener new_input;
@@ -149,6 +152,7 @@ static struct wl_listener cursor_motion_absolute;
 static struct wl_listener cursor_button;
 static struct wl_listener cursor_axis;
 static struct wl_listener cursor_frame;
+static struct wl_listener request_cursor;
 static struct wl_list outputs;
 static struct wl_list clients;
 static struct wl_list keyboards;
@@ -1194,6 +1198,13 @@ static void notify_pointer_focus(uint32_t time_msec) {
     if (surface) wlr_seat_pointer_notify_motion(seat, time_msec, sx, sy);
 }
 
+static void handle_request_cursor(struct wl_listener *listener, void *data) {
+    (void)listener;
+    struct wlr_seat_pointer_request_set_cursor_event *event = data;
+    if (!wlr_seat_client_validate_event_serial(event->seat_client, event->serial)) return;
+    wlr_cursor_set_surface(cursor, event->surface, event->hotspot_x, event->hotspot_y);
+}
+
 static void handle_cursor_motion(struct wl_listener *listener, void *data) {
     (void)listener;
     reset_idle_timer();
@@ -1308,23 +1319,35 @@ static void handle_output_request_state(struct wl_listener *listener, void *data
 static void handle_output_destroy(struct wl_listener *listener, void *data) {
     (void)data;
     Output *output = wl_container_of(listener, output, destroy);
+    wlr_output_layout_remove(output_layout, output->wlr);
+    wl_list_remove(&output->frame.link);
+    wl_list_remove(&output->request_state.link);
+    wl_list_remove(&output->commit.link);
+    wl_list_remove(&output->destroy.link);
+    wl_list_remove(&output->link);
     Client *client, *temporary;
     Output *fallback = first_output();
-    if (fallback == output) fallback = NULL;
     wl_list_for_each_safe(client, temporary, &clients, link) {
         if (client->output == output) {
             client->output = fallback;
             if (fallback) client->workspace = fallback->workspace;
         }
     }
+    XClient *xclient, *xtemporary;
+    wl_list_for_each_safe(xclient, xtemporary, &xclients, link) {
+        if (xclient->output == output) {
+            xclient->output = fallback;
+            if (fallback) {
+                xclient->workspace = fallback->workspace;
+                place_xclient(xclient, 0, 0, xclient->width, xclient->height);
+            }
+        }
+    }
     if (focused && focused->output == output) focus_client(NULL);
-    wl_list_remove(&output->frame.link);
-    wl_list_remove(&output->request_state.link);
-    wl_list_remove(&output->commit.link);
-    wl_list_remove(&output->destroy.link);
+    if (focused_xclient && focused_xclient->output == output) focus_xclient(NULL);
     if (output->background) wlr_scene_node_destroy(&output->background->node);
-    wl_list_remove(&output->link);
     free(output);
+    if (fallback) arrange(fallback);
 }
 
 static void handle_new_output(struct wl_listener *listener, void *data) {
@@ -1348,7 +1371,6 @@ static void handle_new_output(struct wl_listener *listener, void *data) {
     rgba(color_bg, bg);
     output->background = wlr_scene_rect_create(&scene->tree, 1, 1, bg);
     if (!output->background) {
-        wl_list_remove(&output->link);
         free(output);
         return;
     }
@@ -1683,7 +1705,7 @@ static int idle_timeout(void *data) {
 
 static void reset_idle_timer(void) {
     if (outputs_powered_off) power_outputs(1);
-    if (idle_timer && sleep_timeout > 0) wl_event_source_timer_update(idle_timer, sleep_timeout * 1000);
+    if (idle_timer) wl_event_source_timer_update(idle_timer, sleep_timeout > 0 ? sleep_timeout * 1000 : -1);
 }
 
 static void reorder_outputs(void) {
@@ -1746,7 +1768,7 @@ static void handle_sigusr1(int signal_number, void *data) {
 
 static void reload_config(void) {
     load_config();
-    if (idle_timer) wl_event_source_timer_update(idle_timer, sleep_timeout > 0 ? sleep_timeout * 1000 : 0);
+    if (idle_timer) wl_event_source_timer_update(idle_timer, sleep_timeout > 0 ? sleep_timeout * 1000 : -1);
     if (setup_command[0]) spawn_command(setup_command);
     Output *output;
     wl_list_for_each(output, &outputs, link) arrange(output);
@@ -1755,6 +1777,11 @@ static void reload_config(void) {
 
 static void setup_cursor(void) {
     cursor = wlr_cursor_create();
+    cursor_manager = wlr_xcursor_manager_create(NULL, 24);
+    if (cursor_manager) {
+        wlr_xcursor_manager_load(cursor_manager, 1);
+        wlr_xcursor_manager_set_cursor_image(cursor_manager, "left_ptr", cursor);
+    }
     wlr_cursor_attach_output_layout(cursor, output_layout);
     cursor_motion.notify = handle_cursor_motion;
     cursor_motion_absolute.notify = handle_cursor_motion_absolute;
@@ -1766,10 +1793,14 @@ static void setup_cursor(void) {
     wl_signal_add(&cursor->events.button, &cursor_button);
     wl_signal_add(&cursor->events.axis, &cursor_axis);
     wl_signal_add(&cursor->events.frame, &cursor_frame);
+    request_cursor.notify = handle_request_cursor;
+    wl_signal_add(&seat->events.request_set_cursor, &request_cursor);
 }
 
 int main(void) {
     wlr_log_init(WLR_INFO, NULL);
+    signal(SIGCHLD, SIG_IGN);
+    signal(SIGPIPE, SIG_IGN);
     wl_list_init(&outputs);
     wl_list_init(&clients);
     wl_list_init(&keyboards);

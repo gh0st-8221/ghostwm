@@ -1,7 +1,15 @@
 #!/bin/sh
 set -eu
-output_dir=${1:?}
-include_dir=${2:?}
+if [ "$#" -ne 2 ]; then
+    printf '%s\n' 'Usage: gen-protocol-headers.sh OUTPUT_DIR WLROOTS_INCLUDE_DIR' >&2
+    exit 2
+fi
+output_dir=$1
+include_dir=$2
+if [ ! -d "$include_dir/wlr" ]; then
+    printf 'wlroots headers not found under %s/wlr\n' "$include_dir" >&2
+    exit 1
+fi
 wayland_protocols_dir=${WAYLAND_PROTOCOLS_DIR:-/usr/share/wayland-protocols}
 wlr_protocols_dir=${WLR_PROTOCOLS_DIR:-/usr/share/wlr-protocols}
 mkdir -p "$output_dir"

@@ -15,7 +15,7 @@ Native Wayland compositor in C using wlroots 0.18. The original X11 window manag
 - Rofi-based Alt-Tab switcher for native Wayland and XWayland windows
 - Keyboard shortcuts, autostart and SIGUSR1 configuration reload
 - Output-management protocol for `wlr-randr` and `kanshi`
-- Output power-management protocol and idle display timeout
+- Idle display power control through wlroots output state
 - Native Wayland cursor handling and focus-follows-mouse
 - Layer-shell panels and backgrounds with exclusive-zone work-area support
 - Foreign-toplevel integration for taskbars and window switchers
@@ -25,16 +25,23 @@ Native Wayland compositor in C using wlroots 0.18. The original X11 window manag
 
 ## Build on Arch Linux
 
-Install dependencies:
+Install the build tools and wlroots dependencies:
 
 ```sh
-sudo pacman -S --needed base-devel pkgconf wlroots0.18 wayland wayland-protocols xkbcommon xorg-xwayland
+sudo pacman -S --needed base-devel git meson ninja pkgconf wayland wayland-protocols libxkbcommon libinput libdrm pixman libseat libdisplay-info libliftoff libxcb xorg-xwayland
 ```
 
-Build:
+The compositor targets wlroots 0.18.2. If `pkg-config --exists wlroots-0.18` fails, build and install that version:
 
 ```sh
-make WLROOTS_PKG=wlroots-0.18
+sh scripts/build-wlroots-0.18.sh
+```
+
+Generate the wlroots protocol headers and build:
+
+```sh
+git clone --depth 1 https://github.com/swaywm/wlr-protocols.git /tmp/wlr-protocols
+WLR_PROTOCOLS_DIR=/tmp/wlr-protocols make WLROOTS_PKG=wlroots-0.18
 ```
 
 Install:
@@ -95,4 +102,4 @@ pkill -USR1 ghostwm-wayland
 - Rofi for the window switcher
 - `wlr-randr` or `kanshi` for interactive output configuration
 
-The build workflow targets the Arch Linux `wlroots0.18` package. The port is maintained separately from `main` until it passes a build and runtime test on a real Wayland session.
+The CI build uses Debian's wlroots 0.18 development package and verifies that the compositor starts with a headless backend and publishes its Wayland protocol globals. A real GPU/seat session is still needed for hardware-specific validation.

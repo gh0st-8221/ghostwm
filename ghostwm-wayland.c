@@ -1901,10 +1901,10 @@ static void notify_pointer_focus(uint32_t time_msec) {
             XClient *xclient;
             int found = 0;
             wl_list_for_each(xclient, &xclients, link) if (xclient->surface->surface == root) {
-                focus_xclient(xclient);
+                if (!xclient->surface->override_redirect || wlr_xwayland_surface_override_redirect_wants_focus(xclient->surface)) focus_xclient(xclient);
                 found = 1;
             }
-            if (!found) {
+            if (!found && !locked) {
                 LayerSurface *layer;
                 wl_list_for_each(layer, &layer_surfaces, link) if (layer->surface->surface == root && layer->surface->current.keyboard_interactive != ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE) {
                     focus_client(NULL);

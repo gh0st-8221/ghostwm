@@ -1231,6 +1231,12 @@ static void notify_pointer_focus(uint32_t time_msec) {
     if (surface && pointer_surface != surface->surface) {
         pointer_surface = surface->surface;
         wlr_seat_pointer_notify_enter(seat, pointer_surface, sx, sy);
+        Client *client = client_from_surface(pointer_surface);
+        if (client) focus_client(client);
+        else {
+            XClient *xclient;
+            wl_list_for_each(xclient, &xclients, link) if (xclient->surface->surface == pointer_surface) focus_xclient(xclient);
+        }
     } else if (!surface && pointer_surface) {
         pointer_surface = NULL;
         wlr_seat_pointer_notify_clear_focus(seat);
@@ -1459,9 +1465,12 @@ static void handle_new_output(struct wl_listener *listener, void *data) {
     wl_list_insert(&outputs, &output->link);
     wlr_output_layout_add_auto(output_layout, wlr);
     reorder_outputs();
-    if (default_monitor[0] && !strcmp(default_monitor, output->name)) {
-        int width, height, x, y;
-        if (output_geometry(output, &width, &height, &x, &y)) wlr_cursor_warp(cursor, NULL, x + width / 2.0, y + height / 2.0);
+    if (default_monitor[0]) {
+        Output *preferred = output_target(first_output(), default_monitor);
+        if (preferred == output) {
+            int width, height, x, y;
+            if (output_geometry(output, &width, &height, &x, &y)) wlr_cursor_warp(cursor, NULL, x + width / 2.0, y + height / 2.0);
+        }
     }
     output->frame.notify = handle_output_frame;
     output->request_state.notify = handle_output_request_state;
@@ -1940,8 +1949,10 @@ static void reload_config(void) {
     load_config();
     if (idle_timer) wl_event_source_timer_update(idle_timer, sleep_timeout > 0 ? sleep_timeout * 1000 : -1);
     if (setup_command[0]) spawn_command(setup_command);
+    reorder_outputs();
     Output *output;
     wl_list_for_each(output, &outputs, link) arrange(output);
+    publish_output_configuration();
     run_autostart();
 }
 

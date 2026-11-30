@@ -148,6 +148,7 @@ static void arrange(Output *output);
 static void focus_client(Client *client);
 static void switch_workspace(Output *output, int workspace);
 static void execute_command(const char *command);
+static void focus_xclient(XClient *client);
 
 static char *trim(char *value) {
     while (*value == ' ' || *value == '\t') value++;

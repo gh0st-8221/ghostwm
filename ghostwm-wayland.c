@@ -1376,6 +1376,16 @@ static int output_index(Output *target) {
     return 0;
 }
 
+static int output_index(Output *target) {
+    int index = 0;
+    Output *output;
+    wl_list_for_each(output, &outputs, link) {
+        if (output == target) return index;
+        index++;
+    }
+    return 0;
+}
+
 static void open_menu(void) {
     if (menu_fd >= 0) return;
     menu_item_count = 0;

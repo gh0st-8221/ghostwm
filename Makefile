@@ -4,12 +4,19 @@ BINDIR = $(DESTDIR)$(PREFIX)/bin
 WAYLAND_SESSIONS = $(DESTDIR)$(PREFIX)/share/wayland-sessions
 WLROOTS_PKG ?= wlroots-0.18
 CFLAGS ?= -O2
-CFLAGS += -std=c11 -Wall -Wextra -Wpedantic -Werror=implicit-function-declaration -Werror=return-type -DWLR_USE_UNSTABLE $(shell pkg-config --cflags $(WLROOTS_PKG) wayland-server xkbcommon)
+WLROOTS_INCLUDEDIR ?= $(shell pkg-config --variable=includedir $(WLROOTS_PKG))
+WAYLAND_PROTOCOLS_DIR ?= $(shell pkg-config --variable=pkgdatadir wayland-protocols)
+WLR_PROTOCOLS_DIR ?= /usr/share/wlr-protocols
+PROTOCOLS_DIR ?= build/protocols
+CFLAGS += -I$(PROTOCOLS_DIR) -std=c11 -Wall -Wextra -Wpedantic -Werror=implicit-function-declaration -Werror=return-type -DWLR_USE_UNSTABLE $(shell pkg-config --cflags $(WLROOTS_PKG) wayland-server xkbcommon)
 LDLIBS = $(shell pkg-config --libs $(WLROOTS_PKG) wayland-server xkbcommon) -lm
 
-all: ghostwm-wayland
+all: protocols ghostwm-wayland
 
-ghostwm-wayland: ghostwm-wayland.c
+protocols:
+	WAYLAND_PROTOCOLS_DIR=$(WAYLAND_PROTOCOLS_DIR) WLR_PROTOCOLS_DIR=$(WLR_PROTOCOLS_DIR) ./scripts/gen-protocol-headers.sh $(PROTOCOLS_DIR) $(WLROOTS_INCLUDEDIR)
+
+ghostwm-wayland: ghostwm-wayland.c | protocols
 	$(CC) $(CFLAGS) -o $@ $< $(LDFLAGS) $(LDLIBS)
 
 install: ghostwm-wayland
@@ -21,5 +28,6 @@ uninstall:
 
 clean:
 	rm -f ghostwm-wayland
+	rm -rf $(PROTOCOLS_DIR)
 
-.PHONY: all install uninstall clean
+.PHONY: all install uninstall clean protocols

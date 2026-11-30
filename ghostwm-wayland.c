@@ -333,6 +333,8 @@ static void focus_client(Client *client);
 static void switch_workspace(Output *output, int workspace);
 static void execute_command(const char *command);
 static void focus_xclient(XClient *client);
+static void set_client_minimized(Client *client, int minimized);
+static void set_xclient_minimized(XClient *client, int minimized);
 static void reload_config(void);
 static void update_client_decorations(Client *client);
 static void reset_idle_timer(void);

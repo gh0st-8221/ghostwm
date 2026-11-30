@@ -17,6 +17,7 @@
 #include <wlr/util/log.h>
 #include <wlr/xwayland.h>
 #include <xkbcommon/xkbcommon.h>
+#include <linux/input-event-codes.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
@@ -124,6 +125,14 @@ static struct wl_list keyboards;
 static struct wl_list xclients;
 static Client *focused;
 static XClient *focused_xclient;
+static int drag_mode;
+static double drag_start_x;
+static double drag_start_y;
+static int drag_origin_x;
+static int drag_origin_y;
+static int drag_origin_width;
+static int drag_origin_height;
+static Client *drag_client;
 static uint64_t focus_counter;
 static int workspace_count = 4;
 static int border_width = 1;
@@ -630,7 +639,31 @@ static void handle_new_input(struct wl_listener *listener, void *data) {
     wlr_seat_set_capabilities(seat, capabilities);
 }
 
+static void update_drag(void) {
+    if (!drag_mode || !drag_client || !drag_client->output) return;
+    int width, height, ox, oy;
+    if (!output_geometry(drag_client->output, &width, &height, &ox, &oy)) return;
+    int dx = (int)(cursor->x - drag_start_x);
+    int dy = (int)(cursor->y - drag_start_y);
+    int x = drag_origin_x;
+    int y = drag_origin_y;
+    int w = drag_origin_width;
+    int h = drag_origin_height;
+    if (drag_mode == 1) {
+        drag_client->floating = 1;
+        x = clamp_int(x + dx, 0, width - 80);
+        y = clamp_int(y + dy, 0, height - 60);
+    } else {
+        drag_client->floating = 1;
+        w = clamp_int(w + dx, 100, width - x);
+        h = clamp_int(h + dy, 80, height - y);
+    }
+    place_client(drag_client, x, y, w, h);
+    arrange(drag_client->output);
+}
+
 static void notify_pointer_focus(uint32_t time_msec) {
+    update_drag();
     double sx = 0;
     double sy = 0;
     struct wlr_scene_node *node = wlr_scene_node_at(&scene->tree.node, cursor->x, cursor->y, &sx, &sy);
@@ -656,20 +689,36 @@ static void handle_cursor_motion_absolute(struct wl_listener *listener, void *da
 static void handle_cursor_button(struct wl_listener *listener, void *data) {
     (void)listener;
     struct wlr_pointer_button_event *event = data;
+    double sx, sy;
+    struct wlr_scene_node *node = wlr_scene_node_at(&scene->tree.node, cursor->x, cursor->y, &sx, &sy);
+    struct wlr_scene_surface *surface_node = node ? wlr_scene_surface_from_node(node) : NULL;
+    Client *client = surface_node ? client_from_surface(surface_node->surface) : NULL;
     if (event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
-        double sx, sy;
-        struct wlr_scene_node *node = wlr_scene_node_at(&scene->tree.node, cursor->x, cursor->y, &sx, &sy);
-        struct wlr_scene_surface *surface_node = node ? wlr_scene_surface_from_node(node) : NULL;
-        Client *client = surface_node ? client_from_surface(surface_node->surface) : NULL;
+        struct wlr_keyboard *keyboard = wlr_seat_get_keyboard(seat);
+        uint32_t modifiers = keyboard ? wlr_keyboard_get_modifiers(keyboard) : 0;
+        if (client && (modifiers & WLR_MODIFIER_ALT) && (event->button == BTN_LEFT || event->button == BTN_RIGHT)) {
+            focus_client(client);
+            drag_client = client;
+            drag_mode = event->button == BTN_LEFT ? 1 : 2;
+            drag_start_x = cursor->x;
+            drag_start_y = cursor->y;
+            drag_origin_x = client->x;
+            drag_origin_y = client->y;
+            drag_origin_width = client->width;
+            drag_origin_height = client->height;
+            return;
+        }
         if (client) focus_client(client);
         else if (surface_node) {
             XClient *xclient;
             wl_list_for_each(xclient, &xclients, link) if (xclient->surface->surface == surface_node->surface) focus_xclient(xclient);
         }
-        wlr_seat_pointer_notify_button(seat, event->time_msec, event->button, event->state);
-    } else {
-        wlr_seat_pointer_notify_button(seat, event->time_msec, event->button, event->state);
+    } else if (drag_mode && ((drag_mode == 1 && event->button == BTN_LEFT) || (drag_mode == 2 && event->button == BTN_RIGHT))) {
+        drag_mode = 0;
+        drag_client = NULL;
+        return;
     }
+    wlr_seat_pointer_notify_button(seat, event->time_msec, event->button, event->state);
 }
 
 static void handle_cursor_axis(struct wl_listener *listener, void *data) {

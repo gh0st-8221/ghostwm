@@ -44,6 +44,8 @@ struct Client {
     struct wl_list link;
     struct wlr_xdg_toplevel *xdg;
     struct wlr_scene_tree *tree;
+    struct wlr_scene_tree *decoration_tree;
+    struct wlr_scene_rect *borders[4];
     struct wl_listener map;
     struct wl_listener unmap;
     struct wl_listener destroy;
@@ -70,6 +72,14 @@ struct XClient {
     struct wl_listener map;
     struct wl_listener unmap;
     struct wl_listener destroy;
+    struct wl_listener request_configure;
+    struct wl_listener request_move;
+    struct wl_listener request_resize;
+    struct wl_listener request_fullscreen;
+    struct wl_listener request_minimize;
+    struct wl_listener set_title;
+    struct wl_listener set_class;
+    struct wl_listener set_geometry;
 };
 
 struct Keyboard {
@@ -137,6 +147,12 @@ static uint64_t focus_counter;
 static int workspace_count = 4;
 static int autostart_started;
 static int border_width = 1;
+static uint32_t color_bg = 0x000000;
+static uint32_t color_fg = 0xffffff;
+static uint32_t color_border = 0x303030;
+static uint32_t color_focus = 0x0000ff;
+static int sleep_timeout;
+static char monitor_order[256];
 static int default_width = 1920;
 static int default_height = 1080;
 static KeyBinding keybindings[MAX_KEYS];
@@ -145,6 +161,12 @@ static char *autostart[MAX_AUTOSTART];
 static size_t autostart_count;
 static char setup_command[1024];
 static char default_monitor[64];
+static Client *menu_clients[256];
+static size_t menu_client_count;
+static struct wl_event_source *menu_source;
+static int menu_fd = -1;
+static char menu_result[32];
+static size_t menu_result_length;
 
 static void arrange(Output *output);
 static void focus_client(Client *client);
@@ -152,6 +174,8 @@ static void switch_workspace(Output *output, int workspace);
 static void execute_command(const char *command);
 static void focus_xclient(XClient *client);
 static void reload_config(void);
+static void update_client_decorations(Client *client);
+static void focus_xclient(XClient *client);
 
 static char *trim(char *value) {
     while (*value == ' ' || *value == '\t') value++;
@@ -204,13 +228,48 @@ static int output_geometry(Output *output, int *width, int *height, int *x, int 
     return box.width > 0 && box.height > 0;
 }
 
+static void rgba(uint32_t color, float out[4]) {
+    out[0] = ((color >> 16) & 255) / 255.0f;
+    out[1] = ((color >> 8) & 255) / 255.0f;
+    out[2] = (color & 255) / 255.0f;
+    out[3] = 1.0f;
+}
+
+static void update_client_decorations(Client *client) {
+    if (!client || !client->decoration_tree) return;
+    int width = client->width;
+    int height = client->height;
+    int bw = client->fullscreen ? 0 : border_width;
+    int ox = 0;
+    int oy = 0;
+    int ow, oh;
+    if (client->output) output_geometry(client->output, &ow, &oh, &ox, &oy);
+    wlr_scene_node_set_position(&client->decoration_tree->node, ox + client->x - bw, oy + client->y - bw);
+    wlr_scene_node_set_enabled(&client->decoration_tree->node, client_visible(client) && bw > 0);
+    float color[4];
+    rgba(client == focused ? color_focus : color_border, color);
+    for (int i = 0; i < 4; i++) wlr_scene_rect_set_color(client->borders[i], color);
+    wlr_scene_rect_set_size(client->borders[0], width + 2 * bw, bw);
+    wlr_scene_rect_set_size(client->borders[1], width + 2 * bw, bw);
+    wlr_scene_rect_set_size(client->borders[2], bw, height);
+    wlr_scene_rect_set_size(client->borders[3], bw, height);
+    wlr_scene_node_set_position(&client->borders[0]->node, 0, 0);
+    wlr_scene_node_set_position(&client->borders[1]->node, 0, height + bw);
+    wlr_scene_node_set_position(&client->borders[2]->node, 0, bw);
+    wlr_scene_node_set_position(&client->borders[3]->node, width + bw, bw);
+    wlr_scene_node_raise_to_top(&client->decoration_tree->node);
+}
+
 static void place_client(Client *client, int x, int y, int width, int height) {
     client->x = x;
     client->y = y;
     client->width = width > 1 ? width : 1;
     client->height = height > 1 ? height : 1;
-    wlr_scene_node_set_position(&client->tree->node, x, y);
+    int ox = 0, oy = 0, ow, oh;
+    if (client->output) output_geometry(client->output, &ow, &oh, &ox, &oy);
+    wlr_scene_node_set_position(&client->tree->node, ox + x, oy + y);
     wlr_xdg_toplevel_set_size(client->xdg, client->width, client->height);
+    update_client_decorations(client);
 }
 
 static void set_client_enabled(Client *client, int enabled) {
@@ -265,8 +324,7 @@ static void arrange(Output *output) {
             client->y = clamp_int(client->y, 0, height - 60);
             client->width = clamp_int(client->width, 100, width - client->x);
             client->height = clamp_int(client->height, 80, height - client->y);
-            wlr_scene_node_set_position(&client->tree->node, client->x, client->y);
-            wlr_xdg_toplevel_set_size(client->xdg, client->width, client->height);
+            place_client(client, client->x, client->y, client->width, client->height);
         }
     }
 }
@@ -275,7 +333,7 @@ static void focus_client(Client *client) {
     if (focused == client) return;
     if (focused) {
         wlr_xdg_toplevel_set_activated(focused->xdg, false);
-        wlr_scene_node_raise_to_top(&focused->tree->node);
+        update_client_decorations(focused);
     }
     focused = client;
     if (!client) {
@@ -287,6 +345,7 @@ static void focus_client(Client *client) {
     client->focus_order = ++focus_counter;
     wlr_scene_node_set_enabled(&client->tree->node, true);
     wlr_scene_node_raise_to_top(&client->tree->node);
+    update_client_decorations(client);
     wlr_xdg_toplevel_set_activated(client->xdg, true);
     wlr_seat_keyboard_notify_enter(seat, client->xdg->base->surface, NULL, 0, NULL);
 }
@@ -314,6 +373,7 @@ static void toggle_minimize(Client *client) {
     arrange(client->output);
     if (client->minimized && focused == client) focus_client(current_client(client->output));
     else if (!client->minimized) focus_client(client);
+    update_client_decorations(client);
 }
 
 static void toggle_fullscreen(Client *client) {
@@ -448,6 +508,7 @@ static void load_config(void) {
         } else if (!strcmp(section, "monitors") && quoted) {
             if (!strcmp(key, "setup")) snprintf(setup_command, sizeof(setup_command), "%s", value);
             else if (!strcmp(key, "default")) snprintf(default_monitor, sizeof(default_monitor), "%s", value);
+            else if (!strcmp(key, "order")) snprintf(monitor_order, sizeof(monitor_order), "%s", value);
         } else if (!strcmp(section, "autostart") && quoted && !strcmp(key, "cmd") && autostart_count < MAX_AUTOSTART) {
             autostart[autostart_count++] = strdup(value);
         } else if (!strcmp(section, "keys") && quoted) {
@@ -896,6 +957,7 @@ static void handle_toplevel_destroy(struct wl_listener *listener, void *data) {
     wl_list_remove(&client->destroy.link);
     wl_list_remove(&client->request_fullscreen.link);
     wl_list_remove(&client->commit.link);
+    if (client->decoration_tree) wlr_scene_node_destroy(&client->decoration_tree->node);
     wl_list_remove(&client->link);
     free(client);
     arrange(output);
@@ -934,6 +996,24 @@ static void handle_new_toplevel(struct wl_listener *listener, void *data) {
         return;
     }
     wlr_scene_node_set_enabled(&client->tree->node, false);
+    client->decoration_tree = wlr_scene_tree_create(&scene->tree);
+    if (!client->decoration_tree) {
+        wlr_scene_node_destroy(&client->tree->node);
+        free(client);
+        return;
+    }
+    float border_color[4];
+    rgba(color_border, border_color);
+    for (int i = 0; i < 4; i++) {
+        client->borders[i] = wlr_scene_rect_create(client->decoration_tree, 1, 1, border_color);
+        if (!client->borders[i]) {
+            wlr_scene_node_destroy(&client->decoration_tree->node);
+            wlr_scene_node_destroy(&client->tree->node);
+            free(client);
+            return;
+        }
+    }
+    wlr_scene_node_set_enabled(&client->decoration_tree->node, false);
     client->map.notify = handle_toplevel_map;
     client->unmap.notify = handle_toplevel_unmap;
     client->destroy.notify = handle_toplevel_destroy;

@@ -21,6 +21,12 @@
 #include <wlr/types/wlr_layer_shell_v1.h>
 #include <wlr/types/wlr_input_device.h>
 #include <wlr/types/wlr_foreign_toplevel_management_v1.h>
+#include <wlr/types/wlr_fractional_scale_v1.h>
+#include <wlr/types/wlr_presentation_time.h>
+#include <wlr/types/wlr_single_pixel_buffer_v1.h>
+#include <wlr/types/wlr_subcompositor.h>
+#include <wlr/types/wlr_viewporter.h>
+#include <wlr/types/wlr_xdg_activation_v1.h>
 #include <wlr/types/wlr_idle_inhibit_v1.h>
 #include <wlr/types/wlr_idle_notify_v1.h>
 #include <wlr/types/wlr_keyboard_shortcuts_inhibit_v1.h>
@@ -230,6 +236,8 @@ static struct wlr_idle_inhibit_manager_v1 *idle_inhibit_manager;
 static struct wlr_idle_notifier_v1 *idle_notifier;
 static struct wlr_keyboard_shortcuts_inhibit_manager_v1 *shortcuts_inhibit_manager;
 static struct wlr_foreign_toplevel_manager_v1 *foreign_manager;
+static struct wlr_xdg_activation_v1 *activation_manager;
+static struct wl_listener activation_request;
 static struct wl_listener new_idle_inhibitor;
 static struct wl_listener new_shortcuts_inhibitor;
 static struct wlr_cursor *cursor;
@@ -316,6 +324,7 @@ static void sync_foreign_output(struct wlr_foreign_toplevel_handle_v1 *handle, O
 static void configure_layer_surfaces(Output *output);
 static void handle_new_layer_surface(struct wl_listener *listener, void *data);
 static void handle_new_decoration(struct wl_listener *listener, void *data);
+static void handle_activation_request(struct wl_listener *listener, void *data);
 static int set_output_power(Output *output, int enabled);
 static Output *output_target(Output *from, const char *argument);
 static void focus_xclient(XClient *client);
@@ -2766,6 +2775,24 @@ static void handle_decoration_destroy(struct wl_listener *listener, void *data) 
     free(decoration);
 }
 
+static void handle_activation_request(struct wl_listener *listener, void *data) {
+    (void)listener;
+    struct wlr_xdg_activation_v1_request_activate_event *event = data;
+    struct wlr_surface *root = wlr_surface_get_root_surface(event->surface);
+    Client *client = client_from_surface(root);
+    if (client) {
+        focus_client(client);
+        warp_client(client);
+        return;
+    }
+    XClient *xclient;
+    wl_list_for_each(xclient, &xclients, link) if (xclient->surface->surface == root) {
+        focus_xclient(xclient);
+        warp_xclient(xclient);
+        return;
+    }
+}
+
 static void handle_new_decoration(struct wl_listener *listener, void *data) {
     (void)listener;
     struct wlr_xdg_toplevel_decoration_v1 *decoration = data;
@@ -3008,6 +3035,11 @@ int main(void) {
     if (!allocator) return 1;
     compositor = wlr_compositor_create(display, 5, renderer);
     if (!compositor) return 1;
+    wlr_subcompositor_create(display);
+    wlr_viewporter_create(display);
+    wlr_fractional_scale_manager_v1_create(display, 1);
+    wlr_single_pixel_buffer_manager_v1_create(display);
+    wlr_presentation_create(display, backend, 1);
     wlr_data_device_manager_create(display);
     wlr_primary_selection_v1_device_manager_create(display);
     wlr_data_control_manager_v1_create(display);
@@ -3038,11 +3070,14 @@ int main(void) {
     idle_notifier = wlr_idle_notifier_v1_create(display);
     shortcuts_inhibit_manager = wlr_keyboard_shortcuts_inhibit_v1_create(display);
     foreign_manager = wlr_foreign_toplevel_manager_v1_create(display);
-    if (!foreign_manager || !seat || !idle_inhibit_manager || !idle_notifier || !shortcuts_inhibit_manager) return 1;
+    activation_manager = wlr_xdg_activation_v1_create(display);
+    if (!activation_manager || !foreign_manager || !seat || !idle_inhibit_manager || !idle_notifier || !shortcuts_inhibit_manager) return 1;
     new_idle_inhibitor.notify = handle_new_idle_inhibitor;
     wl_signal_add(&idle_inhibit_manager->events.new_inhibitor, &new_idle_inhibitor);
     new_shortcuts_inhibitor.notify = handle_new_shortcuts_inhibitor;
     wl_signal_add(&shortcuts_inhibit_manager->events.new_inhibitor, &new_shortcuts_inhibitor);
+    activation_request.notify = handle_activation_request;
+    wl_signal_add(&activation_manager->events.request_activate, &activation_request);
     setup_cursor();
     if (!cursor) return 1;
     if (output_manager) {

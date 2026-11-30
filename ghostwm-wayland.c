@@ -397,7 +397,6 @@ static void place_client(Client *client, int x, int y, int width, int height) {
 static void set_client_enabled(Client *client, int enabled) {
     wlr_scene_node_set_enabled(&client->tree->node, enabled);
     update_client_decorations(client);
-    if (!enabled && focused == client) focus_client(NULL);
 }
 
 static void warp_client(Client *client) {
@@ -580,9 +579,10 @@ static void switch_workspace(Output *output, int workspace) {
 
 static void toggle_minimize(Client *client) {
     if (!client) return;
+    int was_focused = focused == client;
     client->minimized = !client->minimized;
     arrange(client->output);
-    if (client->minimized && focused == client) {
+    if (client->minimized && was_focused) {
         Client *next = current_client(client->output);
         focus_client(next);
         warp_client(next);
@@ -1795,7 +1795,11 @@ static void handle_toplevel_unmap(struct wl_listener *listener, void *data) {
     (void)data;
     Client *client = wl_container_of(listener, client, unmap);
     client->mapped = 0;
-    if (focused == client) focus_client(current_client(client->output));
+    if (focused == client) {
+        Client *next = current_client(client->output);
+        focus_client(next);
+        warp_client(next);
+    }
     arrange(client->output);
 }
 
@@ -1853,9 +1857,10 @@ static void handle_toplevel_request_minimize(struct wl_listener *listener, void 
     (void)data;
     Client *client = wl_container_of(listener, client, request_minimize);
     if (client->minimized) return;
+    int was_focused = focused == client;
     client->minimized = 1;
     arrange(client->output);
-    if (focused == client) {
+    if (was_focused) {
         Client *next = current_client(client->output);
         focus_client(next);
         warp_client(next);
@@ -2131,7 +2136,15 @@ static void handle_xwayland_destroy(struct wl_listener *listener, void *data) {
     wl_list_remove(&client->request_minimize.link);
     wl_list_remove(&client->set_title.link);
     wl_list_remove(&client->link);
+    Output *output = client->output;
     free(client);
+    if (output) {
+        arrange(output);
+        Client *next = current_client(output);
+        XClient *next_x = current_xclient(output);
+        if (next_x && (!next || next_x->focus_order > next->focus_order)) focus_xclient(next_x);
+        else if (next) focus_client(next);
+    }
 }
 
 static void handle_new_xwayland_surface(struct wl_listener *listener, void *data) {

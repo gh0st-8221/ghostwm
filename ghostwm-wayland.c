@@ -1096,6 +1096,8 @@ int main(void) {
     const char *socket = wl_display_add_socket_auto(display);
     if (!socket) return 1;
     setenv("WAYLAND_DISPLAY", socket, 1);
+    setenv("XDG_SESSION_TYPE", "wayland", 1);
+    setenv("XDG_CURRENT_DESKTOP", "ghostwm", 1);
     if (!wlr_backend_start(backend)) return 1;
     if (setup_command[0]) spawn_command(setup_command);
     if (!xwayland) {

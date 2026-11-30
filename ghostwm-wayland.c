@@ -20,6 +20,7 @@
 #include <wlr/types/wlr_pointer.h>
 #include <wlr/types/wlr_xcursor_manager.h>
 #include <wlr/util/log.h>
+#include <wlr/util/edges.h>
 #include <wlr/xwayland.h>
 #include <xkbcommon/xkbcommon.h>
 #include <linux/input-event-codes.h>
@@ -56,6 +57,9 @@ struct Client {
     struct wl_listener unmap;
     struct wl_listener destroy;
     struct wl_listener request_fullscreen;
+    struct wl_listener request_move;
+    struct wl_listener request_resize;
+    struct wl_listener request_minimize;
     struct wl_listener commit;
     Output *output;
     int workspace;
@@ -101,6 +105,7 @@ struct XClient {
     struct wl_listener request_move;
     struct wl_listener request_resize;
     struct wl_listener request_fullscreen;
+    struct wl_listener request_activate;
     struct wl_listener request_minimize;
     struct wl_listener set_title;
     struct wl_listener set_class;
@@ -191,6 +196,7 @@ static Client *focused;
 static XClient *focused_xclient;
 static struct wlr_surface *pointer_surface;
 static int drag_mode;
+static uint32_t drag_edges;
 static double drag_start_x;
 static double drag_start_y;
 static int drag_origin_x;

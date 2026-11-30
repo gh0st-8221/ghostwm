@@ -756,13 +756,14 @@ static void handle_toplevel_destroy(struct wl_listener *listener, void *data) {
 static void handle_toplevel_commit(struct wl_listener *listener, void *data) {
     (void)data;
     Client *client = wl_container_of(listener, client, commit);
-    if (client->xdg->base->initial_commit) wlr_xdg_surface_schedule_configure(client->xdg->base);
+    if (client->xdg->base->initial_commit) wlr_xdg_toplevel_set_size(client->xdg, client->width, client->height);
 }
 
 static void handle_request_fullscreen(struct wl_listener *listener, void *data) {
     Client *client = wl_container_of(listener, client, request_fullscreen);
     struct wlr_xdg_toplevel_set_fullscreen_event *event = data;
     client->fullscreen = event->fullscreen;
+    wlr_xdg_toplevel_set_fullscreen(client->xdg, event->fullscreen);
     arrange(client->output);
 }
 
@@ -795,7 +796,6 @@ static void handle_new_toplevel(struct wl_listener *listener, void *data) {
     wl_signal_add(&toplevel->events.request_fullscreen, &client->request_fullscreen);
     wl_signal_add(&toplevel->base->surface->events.commit, &client->commit);
     wl_list_insert(&clients, &client->link);
-    wlr_xdg_toplevel_set_size(toplevel, client->width, client->height);
 }
 
 static void focus_xclient(XClient *client) {
@@ -931,6 +931,7 @@ int main(void) {
     wl_signal_add(&backend->events.new_output, &new_output);
     wl_signal_add(&backend->events.new_input, &new_input);
     wl_signal_add(&xdg_shell->events.new_toplevel, &new_xdg_toplevel);
+    unsetenv("DISPLAY");
     xwayland = wlr_xwayland_create(display, compositor, true);
     if (xwayland) {
         static struct wl_listener xwayland_ready;

@@ -2995,6 +2995,7 @@ static void handle_lock_surface_destroy(struct wl_listener *listener, void *data
     } else if (locked) {
         wlr_seat_keyboard_notify_clear_focus(seat);
     }
+}
 
 static void handle_lock_new_surface(struct wl_listener *listener, void *data) {
     (void)listener;
@@ -3289,10 +3290,11 @@ static void handle_new_shortcuts_inhibitor(struct wl_listener *listener, void *d
     if (inhibitor->surface == surface && inhibitor->seat == seat) wlr_keyboard_shortcuts_inhibitor_v1_activate(inhibitor);
 }
 
-static void handle_sigusr1(int signal_number, void *data) {
+static int handle_sigusr1(int signal_number, void *data) {
     (void)signal_number;
     (void)data;
     reload_config();
+    return 0;
 }
 
 static void reload_config(void) {
@@ -3362,7 +3364,7 @@ int main(void) {
     wlr_viewporter_create(display);
     wlr_fractional_scale_manager_v1_create(display, 1);
     wlr_single_pixel_buffer_manager_v1_create(display);
-    wlr_presentation_create(display, backend, 1);
+    wlr_presentation_create(display, backend);
     wlr_data_device_manager_create(display);
     wlr_primary_selection_v1_device_manager_create(display);
     wlr_data_control_manager_v1_create(display);

@@ -2367,8 +2367,8 @@ static void handle_toplevel_commit(struct wl_listener *listener, void *data) {
 
 static void handle_request_fullscreen(struct wl_listener *listener, void *data) {
     Client *client = wl_container_of(listener, client, request_fullscreen);
-    struct wlr_xdg_toplevel_set_fullscreen_event *event = data;
-    set_client_fullscreen(client, event->fullscreen);
+    (void)data;
+    set_client_fullscreen(client, client->xdg->requested.fullscreen);
 }
 
 static void handle_toplevel_request_move(struct wl_listener *listener, void *data) {
@@ -2749,8 +2749,12 @@ static void handle_xwayland_destroy(struct wl_listener *listener, void *data) {
     }
     if (client->tree) wlr_scene_node_destroy(&client->tree->node);
     if (client->decoration_tree) wlr_scene_node_destroy(&client->decoration_tree->node);
-    wl_list_remove(&client->map.link);
-    wl_list_remove(&client->unmap.link);
+    if (client->associated) {
+        wl_list_remove(&client->map.link);
+        wl_list_remove(&client->unmap.link);
+    }
+    wl_list_remove(&client->associate.link);
+    wl_list_remove(&client->dissociate.link);
     wl_list_remove(&client->destroy.link);
     wl_list_remove(&client->request_configure.link);
     wl_list_remove(&client->request_move.link);

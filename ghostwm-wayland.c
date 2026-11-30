@@ -1546,40 +1546,25 @@ static void handle_cursor_button(struct wl_listener *listener, void *data) {
         struct wlr_keyboard *keyboard = wlr_seat_get_keyboard(seat);
         uint32_t modifiers = keyboard ? wlr_keyboard_get_modifiers(keyboard) : 0;
         if (xclient && (modifiers & WLR_MODIFIER_ALT) && (event->button == BTN_LEFT || (event->button == BTN_RIGHT && (!xclient->output->tiling || xclient->floating)))) {
-            focus_xclient(xclient);
-            drag_xclient = xclient;
-            drag_client = NULL;
-            drag_mode = event->button == BTN_LEFT ? 1 : 2;
-            drag_start_x = cursor->x;
-            drag_start_y = cursor->y;
-            drag_origin_x = xclient->x;
-            drag_origin_y = xclient->y;
-            drag_origin_width = xclient->width;
-            drag_origin_height = xclient->height;
+            begin_xclient_drag(xclient, event->button == BTN_LEFT ? 1 : 2, event->button == BTN_RIGHT ? WLR_EDGE_RIGHT | WLR_EDGE_BOTTOM : 0, event->button);
             return;
         }
         if (client && (modifiers & WLR_MODIFIER_ALT) && (event->button == BTN_LEFT || (event->button == BTN_RIGHT && (!client->output->tiling || client->floating)))) {
-            focus_client(client);
-            drag_client = client;
-            drag_xclient = NULL;
-            drag_mode = event->button == BTN_LEFT ? 1 : 2;
-            drag_start_x = cursor->x;
-            drag_start_y = cursor->y;
-            drag_origin_x = client->x;
-            drag_origin_y = client->y;
-            drag_origin_width = client->width;
-            drag_origin_height = client->height;
+            begin_client_drag(client, event->button == BTN_LEFT ? 1 : 2, event->button == BTN_RIGHT ? WLR_EDGE_RIGHT | WLR_EDGE_BOTTOM : 0, event->button);
             return;
         }
         if (client) focus_client(client);
         else if (xclient) focus_xclient(xclient);
-    } else if (drag_mode && ((drag_mode == 1 && event->button == BTN_LEFT) || (drag_mode == 2 && event->button == BTN_RIGHT))) {
+    } else if (drag_mode && event->button == drag_button) {
         Client *dragged = drag_client;
         XClient *xdragged = drag_xclient;
         int mode = drag_mode;
         drag_mode = 0;
         drag_client = NULL;
         drag_xclient = NULL;
+        drag_edges = 0;
+        drag_button = 0;
+        if (dragged && mode == 2) wlr_xdg_toplevel_set_resizing(dragged->xdg, false);
         if (xdragged && mode == 1) {
             Output *target_output = output_at(cursor->x, cursor->y);
             if (target_output && target_output != xdragged->output) {
@@ -1587,18 +1572,25 @@ static void handle_cursor_button(struct wl_listener *listener, void *data) {
                 int width, height, ox, oy;
                 xdragged->output = target_output;
                 xdragged->workspace = target_output->workspace;
-                if (output_geometry(target_output, &width, &height, &ox, &oy)) place_xclient(xdragged, (width - xdragged->width) / 2, (height - xdragged->height) / 2, xdragged->width, xdragged->height);
+                if (output_geometry(target_output, &width, &height, &ox, &oy)) {
+                    int work_width = target_output->work_width > 0 ? target_output->work_width : width;
+                    int work_height = target_output->work_height > 0 ? target_output->work_height : height;
+                    place_xclient(xdragged, target_output->work_x + (work_width - xdragged->width) / 2, target_output->work_y + (work_height - xdragged->height) / 2, xdragged->width, xdragged->height);
+                }
                 arrange(old_output);
                 arrange(target_output);
             } else if (xdragged->output && xdragged->output->tiling && !xdragged->floating) {
                 int width, height, ox, oy;
                 if (output_geometry(xdragged->output, &width, &height, &ox, &oy)) {
+                    int work_width = xdragged->output->work_width > 0 ? xdragged->output->work_width : width;
+                    int work_height = xdragged->output->work_height > 0 ? xdragged->output->work_height : height;
                     xdragged->floating = 1;
-                    place_xclient(xdragged, clamp_int((int)cursor->x - ox - drag_origin_width / 2, 0, width - 80), clamp_int((int)cursor->y - oy - drag_origin_height / 2, 0, height - 60), drag_origin_width, drag_origin_height);
+                    place_xclient(xdragged, clamp_int((int)cursor->x - ox - drag_origin_width / 2, xdragged->output->work_x, xdragged->output->work_x + work_width - 80), clamp_int((int)cursor->y - oy - drag_origin_height / 2, xdragged->output->work_y, xdragged->output->work_y + work_height - 60), drag_origin_width, drag_origin_height);
                     arrange(xdragged->output);
                 }
             }
             focus_xclient(xdragged);
+            warp_xclient(xdragged);
         }
         if (dragged && mode == 1) {
             Output *target_output = output_at(cursor->x, cursor->y);
@@ -1623,6 +1615,7 @@ static void handle_cursor_button(struct wl_listener *listener, void *data) {
             }
             arrange(dragged->output);
             focus_client(dragged);
+            warp_client(dragged);
         }
         return;
     }

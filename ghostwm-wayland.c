@@ -86,7 +86,6 @@ struct Output {
     struct wl_listener frame;
     struct wl_listener request_state;
     struct wl_listener destroy;
-    struct wlr_scene_tree *tree;
     int workspace;
     int tiling;
     char name[64];
@@ -125,6 +124,7 @@ static struct wl_list keyboards;
 static struct wl_list xclients;
 static Client *focused;
 static XClient *focused_xclient;
+static struct wlr_surface *pointer_surface;
 static int drag_mode;
 static double drag_start_x;
 static double drag_start_y;
@@ -729,8 +729,14 @@ static void notify_pointer_focus(uint32_t time_msec) {
     double sy = 0;
     struct wlr_scene_node *node = wlr_scene_node_at(&scene->tree.node, cursor->x, cursor->y, &sx, &sy);
     struct wlr_scene_surface *surface = node ? wlr_scene_surface_from_node(node) : NULL;
-    if (surface) wlr_seat_pointer_notify_enter(seat, surface->surface, sx, sy);
-    wlr_seat_pointer_notify_motion(seat, time_msec, sx, sy);
+    if (surface && pointer_surface != surface->surface) {
+        pointer_surface = surface->surface;
+        wlr_seat_pointer_notify_enter(seat, pointer_surface, sx, sy);
+    } else if (!surface && pointer_surface) {
+        pointer_surface = NULL;
+        wlr_seat_pointer_notify_clear_focus(seat);
+    }
+    if (surface) wlr_seat_pointer_notify_motion(seat, time_msec, sx, sy);
 }
 
 static void handle_cursor_motion(struct wl_listener *listener, void *data) {

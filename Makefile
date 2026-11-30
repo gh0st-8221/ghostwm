@@ -4,7 +4,7 @@ BINDIR = $(DESTDIR)$(PREFIX)/bin
 WAYLAND_SESSIONS = $(DESTDIR)$(PREFIX)/share/wayland-sessions
 WLROOTS_PKG ?= wlroots-0.18
 CFLAGS ?= -O2
-WLROOTS_INCLUDEDIR ?= $(shell pkg-config --variable=includedir $(WLROOTS_PKG))
+WLROOTS_INCLUDEDIR ?= $(shell pkg-config --cflags-only-I $(WLROOTS_PKG) | tr ' ' '\n' | sed -n 's/^-I//p' | grep '/wlroots' | head -n1)
 WAYLAND_PROTOCOLS_DIR ?= $(shell pkg-config --variable=pkgdatadir wayland-protocols)
 WLR_PROTOCOLS_DIR ?= /usr/share/wlr-protocols
 PROTOCOLS_DIR ?= build/protocols

@@ -846,8 +846,14 @@ static void move_to_workspace(Client *client, int workspace) {
     arrange(output);
     if (was_focused) {
         Client *next = current_client(output);
-        focus_client(next);
-        warp_client(next);
+        XClient *next_x = current_xclient(output);
+        if (next_x && (!next || next_x->focus_order > next->focus_order)) {
+            focus_xclient(next_x);
+            warp_xclient(next_x);
+        } else {
+            focus_client(next);
+            warp_client(next);
+        }
     }
 }
 
@@ -1573,14 +1579,8 @@ static void execute_command(const char *command) {
         if (xclient) set_xclient_fullscreen(xclient, !xclient->fullscreen);
         else toggle_fullscreen(client);
     } else if (!strcmp(command, "minimize")) {
-        if (xclient) {
-            xclient->minimized = !xclient->minimized;
-            if (xclient->foreign) wlr_foreign_toplevel_handle_v1_set_minimized(xclient->foreign, xclient->minimized);
-            if (xclient->tree) wlr_scene_node_set_enabled(&xclient->tree->node, !xclient->minimized);
-            update_xclient_decorations(xclient);
-            wlr_xwayland_surface_set_minimized(xclient->surface, xclient->minimized);
-            if (xclient->minimized && focused_xclient == xclient) focus_xclient(NULL);
-        } else toggle_minimize(client);
+        if (xclient) set_xclient_minimized(xclient, !xclient->minimized);
+        else toggle_minimize(client);
     } else if (!strcmp(command, "toggle-tiling")) {
         toggle_tiling(output);
     } else if (!strcmp(command, "toggle-floating")) {

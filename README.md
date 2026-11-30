@@ -1,17 +1,29 @@
 # ghostwm Wayland
 
-Native Wayland compositor written in C with wlroots.
+Native Wayland compositor in C using wlroots 0.18. The original X11 window manager remains available in `ghostwm.c`; this branch builds the Wayland compositor as the default executable.
 
-The `wayland-port` branch contains the Wayland implementation. The original X11 implementation remains in `ghostwm.c`.
+## Features
 
-## Build
+- Native xdg-shell windows and XWayland windows
+- Tiling and floating layouts
+- Up to nine independent workspaces per output
+- Directional focus and window movement
+- Fullscreen, minimize, close and floating toggle
+- Multi-output support, output ordering and directional output selection
+- Server-side colored borders
+- Alt+left drag to move and Alt+right drag to resize floating windows
+- Rofi-based Alt-Tab switcher for native Wayland and XWayland windows
+- Keyboard shortcuts, autostart and SIGUSR1 configuration reload
+- Output-management protocol for `wlr-randr` and `kanshi`
+- Output power-management protocol and idle display timeout
+- Native Wayland cursor handling and focus-follows-mouse
 
-The Makefile currently targets wlroots 0.18.
+## Build on Arch Linux
 
-On Arch Linux, install the build dependencies:
+Install dependencies:
 
 ```sh
-sudo pacman -S --needed base-devel pkgconf wlroots wayland wayland-protocols xkbcommon
+sudo pacman -S --needed base-devel pkgconf wlroots0.18 wayland wayland-protocols xkbcommon xorg-xwayland
 ```
 
 Build:
@@ -26,19 +38,56 @@ Install:
 sudo make install WLROOTS_PKG=wlroots-0.18
 ```
 
-Start the `ghostwm Wayland` session from a display manager, or launch it from a TTY.
+The installed session is named `ghostwm Wayland`. Select it in your display manager. To start from a TTY, log in on a text console and run `ghostwm-wayland` from a seat-enabled session.
 
 ## Configuration
 
-Configuration is read from `~/.config/ghostwm/config.toml`.
+The compositor reads `~/.config/ghostwm/config.toml`. A complete example is in [config.example.toml](config.example.toml).
 
-Supported settings include:
+- `[general]`: `border_width`, `default_width`, `default_height`, `workspaces`, `sleep_timeout`
+- `[colors]`: `bg`, `fg`, `border`, `focus` as quoted hexadecimal values
+- `[monitors]`: `setup`, `default`, `order`
+- `[autostart]`: one quoted `cmd` per command
+- `[keys]`: quoted key combinations mapped to commands
 
-- `[general]`: `border_width`, `default_width`, `default_height`, `workspaces`
-- `[monitors]`: `setup`, `default`
-- `[autostart]`: repeated `cmd` values
-- `[keys]`: key combinations mapped to commands
+The `monitors.setup` command can invoke `wlr-randr` or `kanshi`. The compositor exposes the output-management protocol so these tools can configure output modes and positions. `monitors.order` accepts output names or resolutions separated by commas or spaces.
 
-The compositor supports native xdg-shell clients, workspaces, tiling and floating placement, directional focus and movement, fullscreen, minimize/restore, keyboard shortcuts, autostart, configuration reload with SIGUSR1, and an XWayland server bootstrap. XWayland window management is not yet at feature parity with native xdg-shell clients.
+Supported commands:
 
-The Wayland implementation is an initial port. Features that depend on X11-specific behavior, including RandR monitor ordering, DPMS controls, pointer warping, and the original Rofi window-list integration, require Wayland-specific replacements.
+```text
+fullscreen
+minimize
+close-window
+alt-tab
+toggle-tiling
+toggle-floating
+focus-left
+focus-right
+focus-up
+focus-down
+move-left
+move-right
+move-up
+move-down
+workspace N
+move-to-workspace N
+focus-monitor TARGET
+send-to-monitor TARGET
+```
+
+Monitor targets can be output names, one-based indices, resolutions such as `2560x1440`, or `left`, `right`, `up`, `down`, `next`, and `prev`.
+
+Reload configuration without restarting:
+
+```sh
+pkill -USR1 ghostwm-wayland
+```
+
+## Runtime requirements
+
+- A working DRM/seat session or a wlroots-supported nested backend
+- XWayland for legacy X11 applications
+- Rofi for the window switcher
+- `wlr-randr` or `kanshi` for interactive output configuration
+
+The build workflow targets the Arch Linux `wlroots0.18` package. The port is maintained separately from `main` until it passes a build and runtime test on a real Wayland session.

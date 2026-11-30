@@ -56,6 +56,10 @@ struct Client {
     int floating;
     int fullscreen;
     int minimized;
+    int old_x;
+    int old_y;
+    int old_width;
+    int old_height;
     int mapped;
     int x;
     int y;
@@ -339,6 +343,7 @@ static void place_client(Client *client, int x, int y, int width, int height) {
 
 static void set_client_enabled(Client *client, int enabled) {
     wlr_scene_node_set_enabled(&client->tree->node, enabled);
+    update_client_decorations(client);
     if (!enabled && focused == client) focus_client(NULL);
 }
 
@@ -424,6 +429,22 @@ static void arrange(Output *output) {
 }
 
 static void focus_client(Client *client) {
+    if (!client) {
+        if (focused) {
+            wlr_xdg_toplevel_set_activated(focused->xdg, false);
+            focused = NULL;
+        }
+        if (focused_xclient) {
+            wlr_xwayland_surface_activate(focused_xclient->surface, false);
+            focused_xclient = NULL;
+        }
+        wlr_seat_keyboard_notify_clear_focus(seat);
+        return;
+    }
+    if (client->workspace != client->output->workspace) {
+        client->output->workspace = client->workspace;
+        arrange(client->output);
+    }
     if (focused == client && !focused_xclient) return;
     if (focused_xclient) {
         wlr_xwayland_surface_activate(focused_xclient->surface, false);
@@ -434,11 +455,6 @@ static void focus_client(Client *client) {
         update_client_decorations(focused);
     }
     focused = client;
-    if (!client) {
-        wlr_seat_keyboard_notify_clear_focus(seat);
-        return;
-    }
-    if (client->workspace != client->output->workspace) switch_workspace(client->output, client->workspace);
     client->minimized = 0;
     client->focus_order = ++focus_counter;
     wlr_scene_node_set_enabled(&client->tree->node, true);
@@ -481,12 +497,28 @@ static void toggle_minimize(Client *client) {
     update_client_decorations(client);
 }
 
-static void toggle_fullscreen(Client *client) {
-    if (!client) return;
-    client->fullscreen = !client->fullscreen;
-    wlr_xdg_toplevel_set_fullscreen(client->xdg, client->fullscreen);
+static void set_client_fullscreen(Client *client, int fullscreen) {
+    if (!client || client->fullscreen == fullscreen) return;
+    if (fullscreen) {
+        client->old_x = client->x;
+        client->old_y = client->y;
+        client->old_width = client->width;
+        client->old_height = client->height;
+    } else if (client->floating || !client->output->tiling) {
+        client->x = client->old_x;
+        client->y = client->old_y;
+        client->width = client->old_width;
+        client->height = client->old_height;
+    }
+    client->fullscreen = fullscreen;
+    wlr_xdg_toplevel_set_fullscreen(client->xdg, fullscreen);
     arrange(client->output);
-    if (client->fullscreen) focus_client(client);
+    update_client_decorations(client);
+    if (fullscreen) focus_client(client);
+}
+
+static void toggle_fullscreen(Client *client) {
+    if (client) set_client_fullscreen(client, !client->fullscreen);
 }
 
 static void toggle_tiling(Output *output) {
@@ -1012,12 +1044,27 @@ static void execute_command(const char *command) {
     }
     else if (!strncmp(command, "send-to-monitor ", 16)) {
         Output *target = output_target(output, command + 16);
-        if (target) move_to_output(client, target);
+        if (target && focused_xclient) {
+            XClient *moving = focused_xclient;
+            int width, height, x, y;
+            if (output_geometry(target, &width, &height, &x, &y)) {
+                moving->output = target;
+                moving->workspace = target->workspace;
+                place_xclient(moving, (width - moving->width) / 2, (height - moving->height) / 2, moving->width, moving->height);
+                arrange(output);
+                arrange(target);
+                focus_xclient(moving);
+            }
+        } else if (target) move_to_output(client, target);
     } else if (!strncmp(command, "focus-monitor ", 14)) {
         Output *target = output_target(output, command + 14);
         if (target) {
             Client *target_client = current_client(target);
-            if (target_client) focus_client(target_client);
+            XClient *target_xclient = NULL;
+            XClient *candidate;
+            wl_list_for_each(candidate, &xclients, link) if (candidate->output == target && xclient_visible(candidate) && (!target_xclient || candidate->focus_order > target_xclient->focus_order)) target_xclient = candidate;
+            if (target_xclient && (!target_client || target_xclient->focus_order > target_client->focus_order)) focus_xclient(target_xclient);
+            else if (target_client) focus_client(target_client);
             else {
                 int width, height, x, y;
                 if (output_geometry(target, &width, &height, &x, &y)) wlr_cursor_warp(cursor, NULL, x + width / 2.0, y + height / 2.0);
@@ -1361,9 +1408,7 @@ static void handle_toplevel_commit(struct wl_listener *listener, void *data) {
 static void handle_request_fullscreen(struct wl_listener *listener, void *data) {
     Client *client = wl_container_of(listener, client, request_fullscreen);
     struct wlr_xdg_toplevel_set_fullscreen_event *event = data;
-    client->fullscreen = event->fullscreen;
-    wlr_xdg_toplevel_set_fullscreen(client->xdg, event->fullscreen);
-    arrange(client->output);
+    set_client_fullscreen(client, event->fullscreen);
 }
 
 static void handle_new_toplevel(struct wl_listener *listener, void *data) {
@@ -1420,16 +1465,21 @@ static void focus_xclient(XClient *client) {
         wlr_xdg_toplevel_set_activated(focused->xdg, false);
         focused = NULL;
     }
+    Output *previous_output = focused_xclient ? focused_xclient->output : NULL;
     if (focused_xclient && focused_xclient != client) {
         wlr_xwayland_surface_activate(focused_xclient->surface, false);
         update_xclient_decorations(focused_xclient);
     }
     focused_xclient = client;
     if (!client) {
-        Client *fallback = first_output() ? current_client(first_output()) : NULL;
+        Client *fallback = previous_output ? current_client(previous_output) : first_output() ? current_client(first_output()) : NULL;
         if (fallback) focus_client(fallback);
         else wlr_seat_keyboard_notify_clear_focus(seat);
         return;
+    }
+    if (client->workspace != client->output->workspace) {
+        client->output->workspace = client->workspace;
+        arrange(client->output);
     }
     if (client->minimized) {
         client->minimized = 0;

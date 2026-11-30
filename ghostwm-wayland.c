@@ -18,6 +18,9 @@
 #include <wlr/types/wlr_keyboard.h>
 #include <wlr/types/wlr_layer_shell_v1.h>
 #include <wlr/types/wlr_input_device.h>
+#include <wlr/types/wlr_idle_inhibit_v1.h>
+#include <wlr/types/wlr_idle_notify_v1.h>
+#include <wlr/types/wlr_keyboard_shortcuts_inhibit_v1.h>
 #include <wlr/types/wlr_pointer.h>
 #include <wlr/types/wlr_xcursor_manager.h>
 #include <wlr/util/log.h>
@@ -201,6 +204,11 @@ static struct wlr_xdg_shell *xdg_shell;
 static struct wlr_xdg_decoration_manager_v1 *decoration_manager;
 static struct wl_listener new_decoration;
 static struct wlr_seat *seat;
+static struct wlr_idle_inhibit_manager_v1 *idle_inhibit_manager;
+static struct wlr_idle_notifier_v1 *idle_notifier;
+static struct wlr_keyboard_shortcuts_inhibit_manager_v1 *shortcuts_inhibit_manager;
+static struct wl_listener new_idle_inhibitor;
+static struct wl_listener new_shortcuts_inhibitor;
 static struct wlr_cursor *cursor;
 static struct wlr_xcursor_manager *cursor_manager;
 static struct wlr_xwayland *xwayland;
@@ -280,6 +288,7 @@ static void open_menu(void);
 static void reorder_outputs(void);
 static void publish_output_configuration(void);
 static void update_xwayland_workareas(void);
+static void update_shortcuts_inhibitors(struct wlr_surface *surface);
 static void configure_layer_surfaces(Output *output);
 static void handle_new_layer_surface(struct wl_listener *listener, void *data);
 static void handle_new_decoration(struct wl_listener *listener, void *data);
@@ -532,6 +541,22 @@ static void arrange(Output *output) {
     }
 }
 
+static void update_shortcuts_inhibitors(struct wlr_surface *surface) {
+    if (!shortcuts_inhibit_manager) return;
+    struct wlr_keyboard_shortcuts_inhibitor_v1 *inhibitor;
+    wl_list_for_each(inhibitor, &shortcuts_inhibit_manager->inhibitors, link) {
+        if (inhibitor->seat == seat && inhibitor->surface == surface) wlr_keyboard_shortcuts_inhibitor_v1_activate(inhibitor);
+        else wlr_keyboard_shortcuts_inhibitor_v1_deactivate(inhibitor);
+    }
+}
+
+static int shortcuts_inhibited(void) {
+    if (!shortcuts_inhibit_manager) return 0;
+    struct wlr_keyboard_shortcuts_inhibitor_v1 *inhibitor;
+    wl_list_for_each(inhibitor, &shortcuts_inhibit_manager->inhibitors, link) if (inhibitor->seat == seat && inhibitor->active) return 1;
+    return 0;
+}
+
 static void focus_client(Client *client) {
     if (!client) {
         if (focused) {
@@ -543,6 +568,7 @@ static void focus_client(Client *client) {
             focused_xclient = NULL;
         }
         wlr_seat_keyboard_notify_clear_focus(seat);
+        update_shortcuts_inhibitors(NULL);
         return;
     }
     if (client->workspace != client->output->workspace) {
@@ -568,6 +594,7 @@ static void focus_client(Client *client) {
     struct wlr_keyboard *keyboard = wlr_seat_get_keyboard(seat);
     if (keyboard) wlr_seat_keyboard_notify_enter(seat, client->xdg->base->surface, keyboard->keycodes, keyboard->num_keycodes, &keyboard->modifiers);
     else wlr_seat_keyboard_notify_enter(seat, client->xdg->base->surface, NULL, 0, NULL);
+    update_shortcuts_inhibitors(client->xdg->base->surface);
 }
 
 static XClient *current_xclient(Output *output) {
@@ -1385,7 +1412,8 @@ static void handle_key(struct wl_listener *listener, void *data) {
     const xkb_keysym_t *symbols;
     int count = xkb_state_key_get_syms(keyboard->xkb_state, event->keycode + 8, &symbols);
     int handled = 0;
-    if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
+    if (idle_notifier) wlr_idle_notifier_v1_notify_activity(idle_notifier, seat);
+    if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED && !shortcuts_inhibited()) {
         for (int i = 0; i < count; i++) {
             for (size_t j = 0; j < keybinding_count; j++) {
                 if (symbols[i] == keybindings[j].symbol && modifiers == keybindings[j].modifiers) {
@@ -1584,6 +1612,7 @@ static void notify_pointer_focus(uint32_t time_msec) {
                     struct wlr_keyboard *keyboard = wlr_seat_get_keyboard(seat);
                     if (keyboard) wlr_seat_keyboard_notify_enter(seat, root, keyboard->keycodes, keyboard->num_keycodes, &keyboard->modifiers);
                     else wlr_seat_keyboard_notify_enter(seat, root, NULL, 0, NULL);
+                    update_shortcuts_inhibitors(root);
                 }
             }
         }
@@ -1605,6 +1634,7 @@ static void handle_request_cursor(struct wl_listener *listener, void *data) {
 static void handle_cursor_motion(struct wl_listener *listener, void *data) {
     (void)listener;
     reset_idle_timer();
+    if (idle_notifier) wlr_idle_notifier_v1_notify_activity(idle_notifier, seat);
     struct wlr_pointer_motion_event *event = data;
     wlr_cursor_move(cursor, &event->pointer->base, event->delta_x, event->delta_y);
     notify_pointer_focus(event->time_msec);
@@ -1613,6 +1643,7 @@ static void handle_cursor_motion(struct wl_listener *listener, void *data) {
 static void handle_cursor_motion_absolute(struct wl_listener *listener, void *data) {
     (void)listener;
     reset_idle_timer();
+    if (idle_notifier) wlr_idle_notifier_v1_notify_activity(idle_notifier, seat);
     struct wlr_pointer_motion_absolute_event *event = data;
     wlr_cursor_warp_absolute(cursor, &event->pointer->base, event->x, event->y);
     notify_pointer_focus(event->time_msec);
@@ -1621,6 +1652,7 @@ static void handle_cursor_motion_absolute(struct wl_listener *listener, void *da
 static void handle_cursor_button(struct wl_listener *listener, void *data) {
     (void)listener;
     reset_idle_timer();
+    if (idle_notifier) wlr_idle_notifier_v1_notify_activity(idle_notifier, seat);
     struct wlr_pointer_button_event *event = data;
     double sx, sy;
     struct wlr_scene_node *node = wlr_scene_node_at(&scene->tree.node, cursor->x, cursor->y, &sx, &sy);
@@ -2068,6 +2100,7 @@ static void focus_xclient(XClient *client) {
     struct wlr_keyboard *keyboard = wlr_seat_get_keyboard(seat);
     if (keyboard) wlr_seat_keyboard_notify_enter(seat, client->surface->surface, keyboard->keycodes, keyboard->num_keycodes, &keyboard->modifiers);
     else wlr_seat_keyboard_notify_enter(seat, client->surface->surface, NULL, 0, NULL);
+    update_shortcuts_inhibitors(client->surface->surface);
 }
 
 static void handle_xwayland_map(struct wl_listener *listener, void *data) {
@@ -2333,13 +2366,17 @@ static void power_outputs(int enabled) {
 
 static int idle_timeout(void *data) {
     (void)data;
+    if (idle_inhibit_manager && !wl_list_empty(&idle_inhibit_manager->inhibitors)) return 0;
     if (sleep_timeout > 0) power_outputs(0);
     return 0;
 }
 
 static void reset_idle_timer(void) {
     if (outputs_powered_off) power_outputs(1);
-    if (idle_timer) wl_event_source_timer_update(idle_timer, sleep_timeout > 0 ? sleep_timeout * 1000 : -1);
+    if (idle_timer) {
+        if (sleep_timeout > 0 && (!idle_inhibit_manager || wl_list_empty(&idle_inhibit_manager->inhibitors))) wl_event_source_timer_update(idle_timer, sleep_timeout * 1000);
+        else wl_event_source_timer_update(idle_timer, -1);
+    }
 }
 
 static void reorder_outputs(void) {
@@ -2604,6 +2641,19 @@ static void handle_power_manager_set_mode(struct wl_listener *listener, void *da
     set_output_power(output_by_wlr(event->output), event->mode == ZWLR_OUTPUT_POWER_V1_MODE_ON);
 }
 
+static void handle_new_idle_inhibitor(struct wl_listener *listener, void *data) {
+    (void)listener;
+    (void)data;
+    reset_idle_timer();
+}
+
+static void handle_new_shortcuts_inhibitor(struct wl_listener *listener, void *data) {
+    (void)listener;
+    struct wlr_keyboard_shortcuts_inhibitor_v1 *inhibitor = data;
+    struct wlr_surface *surface = focused ? focused->xdg->base->surface : focused_xclient ? focused_xclient->surface->surface : NULL;
+    if (inhibitor->surface == surface && inhibitor->seat == seat) wlr_keyboard_shortcuts_inhibitor_v1_activate(inhibitor);
+}
+
 static void handle_sigusr1(int signal_number, void *data) {
     (void)signal_number;
     (void)data;
@@ -2694,6 +2744,14 @@ int main(void) {
     decoration_manager = wlr_xdg_decoration_manager_v1_create(display);
     if (!xdg_shell || !decoration_manager) return 1;
     seat = wlr_seat_create(display, "seat0");
+    idle_inhibit_manager = wlr_idle_inhibit_v1_create(display);
+    idle_notifier = wlr_idle_notifier_v1_create(display);
+    shortcuts_inhibit_manager = wlr_keyboard_shortcuts_inhibit_v1_create(display);
+    if (!seat || !idle_inhibit_manager || !idle_notifier || !shortcuts_inhibit_manager) return 1;
+    new_idle_inhibitor.notify = handle_new_idle_inhibitor;
+    wl_signal_add(&idle_inhibit_manager->events.new_inhibitor, &new_idle_inhibitor);
+    new_shortcuts_inhibitor.notify = handle_new_shortcuts_inhibitor;
+    wl_signal_add(&shortcuts_inhibit_manager->events.new_inhibitor, &new_shortcuts_inhibitor);
     setup_cursor();
     if (!cursor) return 1;
     if (output_manager) {

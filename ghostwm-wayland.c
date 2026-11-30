@@ -2311,7 +2311,7 @@ static void handle_new_toplevel(struct wl_listener *listener, void *data) {
     create_client_foreign(client);
     if (toplevel->parent) {
         Client *parent;
-        wl_list_for_each(parent, &clients, link) if (parent != client && parent->xdg == toplevel->parent && parent->foreign) wlr_foreign_toplevel_handle_v1_set_parent(client->foreign, parent->foreign);
+        wl_list_for_each(parent, &clients, link) if (client->foreign && parent != client && parent->xdg == toplevel->parent && parent->foreign) wlr_foreign_toplevel_handle_v1_set_parent(client->foreign, parent->foreign);
     }
 }
 
@@ -2397,6 +2397,7 @@ static void handle_xwayland_map(struct wl_listener *listener, void *data) {
             client->output = parent->output;
             client->workspace = parent->workspace;
             client->floating = 1;
+            if (client->foreign && parent->foreign) wlr_foreign_toplevel_handle_v1_set_parent(client->foreign, parent->foreign);
             break;
         }
     }

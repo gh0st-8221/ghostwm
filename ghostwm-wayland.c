@@ -14,6 +14,7 @@
 #include <wlr/types/wlr_scene.h>
 #include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_xdg_shell.h>
+#include <wlr/types/wlr_xdg_decoration_v1.h>
 #include <wlr/types/wlr_keyboard.h>
 #include <wlr/types/wlr_layer_shell_v1.h>
 #include <wlr/types/wlr_input_device.h>
@@ -46,6 +47,7 @@ typedef struct Output Output;
 typedef struct Keyboard Keyboard;
 typedef struct XClient XClient;
 typedef struct LayerSurface LayerSurface;
+typedef struct Decoration Decoration;
 
 struct Client {
     struct wl_list link;
@@ -124,6 +126,12 @@ struct LayerSurface {
     struct wl_listener destroy;
 };
 
+struct Decoration {
+    struct wlr_xdg_toplevel_decoration_v1 *decoration;
+    struct wl_listener request_mode;
+    struct wl_listener destroy;
+};
+
 struct Keyboard {
     struct wl_list link;
     struct wlr_keyboard *wlr;
@@ -174,6 +182,8 @@ static struct wlr_scene_tree *windows_tree;
 static struct wlr_layer_shell_v1 *layer_shell;
 static struct wl_listener new_layer_surface;
 static struct wlr_xdg_shell *xdg_shell;
+static struct wlr_xdg_decoration_manager_v1 *decoration_manager;
+static struct wl_listener new_decoration;
 static struct wlr_seat *seat;
 static struct wlr_cursor *cursor;
 static struct wlr_xcursor_manager *cursor_manager;
@@ -256,6 +266,7 @@ static void publish_output_configuration(void);
 static void update_xwayland_workareas(void);
 static void configure_layer_surfaces(Output *output);
 static void handle_new_layer_surface(struct wl_listener *listener, void *data);
+static void handle_new_decoration(struct wl_listener *listener, void *data);
 static int set_output_power(Output *output, int enabled);
 static Output *output_target(Output *from, const char *argument);
 static void focus_xclient(XClient *client);
@@ -1876,6 +1887,7 @@ static void handle_new_toplevel(struct wl_listener *listener, void *data) {
     Client *client = calloc(1, sizeof(*client));
     if (!client) return;
     client->xdg = toplevel;
+    wlr_xdg_toplevel_set_wm_capabilities(toplevel, WLR_XDG_TOPLEVEL_WM_CAPABILITIES_WINDOW_MENU | WLR_XDG_TOPLEVEL_WM_CAPABILITIES_MAXIMIZE | WLR_XDG_TOPLEVEL_WM_CAPABILITIES_FULLSCREEN | WLR_XDG_TOPLEVEL_WM_CAPABILITIES_MINIMIZE);
     client->output = output_at(cursor->x, cursor->y);
     if (!client->output) client->output = first_output();
     client->workspace = client->output ? client->output->workspace : 0;
@@ -2332,6 +2344,36 @@ static void handle_layer_destroy(struct wl_listener *listener, void *data) {
     free(layer);
 }
 
+static void handle_decoration_request_mode(struct wl_listener *listener, void *data) {
+    (void)data;
+    Decoration *decoration = wl_container_of(listener, decoration, request_mode);
+    wlr_xdg_toplevel_decoration_v1_set_mode(decoration->decoration, WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+}
+
+static void handle_decoration_destroy(struct wl_listener *listener, void *data) {
+    (void)data;
+    Decoration *decoration = wl_container_of(listener, decoration, destroy);
+    wl_list_remove(&decoration->request_mode.link);
+    wl_list_remove(&decoration->destroy.link);
+    free(decoration);
+}
+
+static void handle_new_decoration(struct wl_listener *listener, void *data) {
+    (void)listener;
+    struct wlr_xdg_toplevel_decoration_v1 *decoration = data;
+    Decoration *state = calloc(1, sizeof(*state));
+    if (!state) {
+        wlr_xdg_toplevel_decoration_v1_set_mode(decoration, WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+        return;
+    }
+    state->decoration = decoration;
+    state->request_mode.notify = handle_decoration_request_mode;
+    state->destroy.notify = handle_decoration_destroy;
+    wl_signal_add(&decoration->events.request_mode, &state->request_mode);
+    wl_signal_add(&decoration->events.destroy, &state->destroy);
+    wlr_xdg_toplevel_decoration_v1_set_mode(decoration, WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+}
+
 static void handle_new_layer_surface(struct wl_listener *listener, void *data) {
     (void)listener;
     struct wlr_layer_surface_v1 *surface = data;
@@ -2551,7 +2593,8 @@ int main(void) {
     compositor = wlr_compositor_create(display, 5, renderer);
     wlr_data_device_manager_create(display);
     xdg_shell = wlr_xdg_shell_create(display, 3);
-    if (!xdg_shell) return 1;
+    decoration_manager = wlr_xdg_decoration_manager_v1_create(display);
+    if (!xdg_shell || !decoration_manager) return 1;
     seat = wlr_seat_create(display, "seat0");
     setup_cursor();
     if (!cursor) return 1;
@@ -2571,6 +2614,8 @@ int main(void) {
     wl_signal_add(&backend->events.new_output, &new_output);
     wl_signal_add(&backend->events.new_input, &new_input);
     wl_signal_add(&xdg_shell->events.new_toplevel, &new_xdg_toplevel);
+    new_decoration.notify = handle_new_decoration;
+    wl_signal_add(&decoration_manager->events.new_toplevel_decoration, &new_decoration);
     unsetenv("DISPLAY");
     xwayland = wlr_xwayland_create(display, compositor, false);
     if (xwayland) {

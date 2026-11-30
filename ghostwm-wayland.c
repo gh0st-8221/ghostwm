@@ -175,8 +175,15 @@ static char *autostart[MAX_AUTOSTART];
 static size_t autostart_count;
 static char setup_command[1024];
 static char default_monitor[64];
-static Client *menu_clients[256];
-static size_t menu_client_count;
+typedef struct {
+    void *client;
+    int xwayland;
+    uint64_t focus_order;
+    char title[160];
+} MenuItem;
+
+static MenuItem menu_items[256];
+static size_t menu_item_count;
 static struct wl_event_source *menu_source;
 static struct wl_event_source *idle_timer;
 static int outputs_powered_off;
@@ -192,6 +199,7 @@ static void focus_xclient(XClient *client);
 static void reload_config(void);
 static void update_client_decorations(Client *client);
 static void reset_idle_timer(void);
+static void open_menu(void);
 static void reorder_outputs(void);
 static void focus_xclient(XClient *client);
 
@@ -714,6 +722,145 @@ static Output *output_target(Output *from, const char *argument) {
     return NULL;
 }
 
+static void menu_activate(size_t index) {
+    if (index >= menu_item_count) return;
+    if (menu_items[index].xwayland) focus_xclient(menu_items[index].client);
+    else focus_client(menu_items[index].client);
+}
+
+static int handle_menu_output(int fd, uint32_t mask, void *data) {
+    (void)data;
+    if (mask & (WL_EVENT_HANGUP | WL_EVENT_ERROR)) {
+        if (menu_source) {
+            wl_event_source_remove(menu_source);
+            menu_source = NULL;
+        }
+        close(fd);
+        menu_fd = -1;
+        if (menu_result_length) {
+            menu_result[menu_result_length] = 0;
+            char *end = NULL;
+            long selected = strtol(menu_result, &end, 10);
+            if (end != menu_result && selected >= 0) menu_activate((size_t)selected);
+        }
+        menu_result_length = 0;
+        return 0;
+    }
+    for (;;) {
+        char buffer[64];
+        ssize_t count = read(fd, buffer, sizeof(buffer));
+        if (count > 0) {
+            size_t available = sizeof(menu_result) - 1 - menu_result_length;
+            size_t copy = (size_t)count < available ? (size_t)count : available;
+            memcpy(menu_result + menu_result_length, buffer, copy);
+            menu_result_length += copy;
+            continue;
+        }
+        if (count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) break;
+        if (count == 0) {
+            if (menu_source) {
+                wl_event_source_remove(menu_source);
+                menu_source = NULL;
+            }
+            close(fd);
+            menu_fd = -1;
+            if (menu_result_length) {
+                menu_result[menu_result_length] = 0;
+                char *end = NULL;
+                long selected = strtol(menu_result, &end, 10);
+                if (end != menu_result && selected >= 0) menu_activate((size_t)selected);
+            }
+            menu_result_length = 0;
+            return 0;
+        }
+        break;
+    }
+    return 0;
+}
+
+static void open_menu(void) {
+    if (menu_fd >= 0) return;
+    menu_item_count = 0;
+    Client *client;
+    wl_list_for_each(client, &clients, link) {
+        if (!client->mapped) continue;
+        if (menu_item_count >= 256) break;
+        MenuItem *item = &menu_items[menu_item_count++];
+        item->client = client;
+        item->xwayland = 0;
+        item->focus_order = client->focus_order;
+        snprintf(item->title, sizeof(item->title), "%s", client->xdg->title ? client->xdg->title : "Wayland window");
+    }
+    XClient *xclient;
+    wl_list_for_each(xclient, &xclients, link) {
+        if (!xclient->surface->mapped || menu_item_count >= 256) continue;
+        MenuItem *item = &menu_items[menu_item_count++];
+        item->client = xclient;
+        item->xwayland = 1;
+        item->focus_order = xclient->focus_order;
+        snprintf(item->title, sizeof(item->title), "%s", xclient->surface->title ? xclient->surface->title : "XWayland window");
+    }
+    if (!menu_item_count) return;
+    for (size_t i = 1; i < menu_item_count; i++) {
+        MenuItem item = menu_items[i];
+        size_t j = i;
+        while (j > 0 && menu_items[j - 1].focus_order < item.focus_order) {
+            menu_items[j] = menu_items[j - 1];
+            j--;
+        }
+        menu_items[j] = item;
+    }
+    int input[2], output[2];
+    if (pipe(input) < 0) return;
+    if (pipe(output) < 0) {
+        close(input[0]);
+        close(input[1]);
+        return;
+    }
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(input[0]);
+        close(input[1]);
+        close(output[0]);
+        close(output[1]);
+        return;
+    }
+    if (pid == 0) {
+        dup2(input[0], STDIN_FILENO);
+        dup2(output[1], STDOUT_FILENO);
+        close(input[0]);
+        close(input[1]);
+        close(output[0]);
+        close(output[1]);
+        execlp("rofi", "rofi", "-dmenu", "-i", "-p", "Windows", "-format", "i", "-selected-row", menu_item_count > 1 ? "1" : "0", (char *)NULL);
+        _exit(127);
+    }
+    close(input[0]);
+    close(output[1]);
+    for (size_t i = 0; i < menu_item_count; i++) {
+        char line[256];
+        int length = snprintf(line, sizeof(line), "[%zu] %s\n", i, menu_items[i].title);
+        if (length > 0) {
+            size_t offset = 0;
+            while (offset < (size_t)length) {
+                ssize_t written = write(input[1], line + offset, (size_t)length - offset);
+                if (written <= 0) break;
+                offset += (size_t)written;
+            }
+        }
+    }
+    close(input[1]);
+    int flags = fcntl(output[0], F_GETFL, 0);
+    if (flags >= 0) fcntl(output[0], F_SETFL, flags | O_NONBLOCK);
+    menu_fd = output[0];
+    menu_result_length = 0;
+    menu_source = wl_event_loop_add_fd(event_loop, menu_fd, WL_EVENT_READABLE | WL_EVENT_HANGUP, handle_menu_output, NULL);
+    if (!menu_source) {
+        close(menu_fd);
+        menu_fd = -1;
+    }
+}
+
 static void execute_command(const char *command) {
     Output *output = focused ? focused->output : focused_xclient && focused_xclient->output ? focused_xclient->output : first_output();
     Client *client = current_client(output);
@@ -734,7 +881,7 @@ static void execute_command(const char *command) {
         if (focused_xclient) wlr_xwayland_surface_close(focused_xclient->surface);
         else if (client) wlr_xdg_toplevel_send_close(client->xdg);
     } else if (!strcmp(command, "alt-tab")) {
-        spawn_command("rofi -show window");
+        open_menu();
     } else if (!strcmp(command, "focus-left")) focus_direction(0);
     else if (!strcmp(command, "focus-right")) focus_direction(1);
     else if (!strcmp(command, "focus-up")) focus_direction(2);

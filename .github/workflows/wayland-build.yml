@@ -55,3 +55,4 @@ jobs:
           grep -q 'zwlr_layer_shell_v1' /tmp/ghostwm-wayland-info.txt
           grep -q 'ext_session_lock_manager_v1' /tmp/ghostwm-wayland-info.txt
           grep -q 'zwlr_foreign_toplevel_manager_v1' /tmp/ghostwm-wayland-info.txt
+          grep -q 'zwlr_output_power_manager_v1' /tmp/ghostwm-wayland-info.txt

@@ -17,6 +17,11 @@ Native Wayland compositor in C using wlroots 0.18. The original X11 window manag
 - Output-management protocol for `wlr-randr` and `kanshi`
 - Output power-management protocol and idle display timeout
 - Native Wayland cursor handling and focus-follows-mouse
+- Layer-shell panels and backgrounds with exclusive-zone work-area support
+- Foreign-toplevel integration for taskbars and window switchers
+- Session locking, idle inhibition and keyboard-shortcut inhibition
+- XDG activation, fractional scaling, viewporter, presentation-time and primary-selection protocols
+- XKB layout selection through the standard `XKB_DEFAULT_*` environment variables
 
 ## Build on Arch Linux
 

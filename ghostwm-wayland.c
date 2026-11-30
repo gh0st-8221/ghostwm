@@ -112,6 +112,7 @@ struct LayerSurface {
     struct wlr_layer_surface_v1 *surface;
     struct wlr_scene_layer_surface_v1 *scene;
     Output *output;
+    int layer_index;
     struct wl_listener commit;
     struct wl_listener destroy;
 };
@@ -1602,7 +1603,7 @@ static void handle_output_destroy(struct wl_listener *listener, void *data) {
     LayerSurface *layer;
     wl_list_for_each(layer, &layer_surfaces, link) {
         if (layer->output == output && fallback) {
-            int index = layer->surface->current.layer;
+            int index = layer->layer_index;
             if (index < 0 || index > 3) index = 2;
             layer->output = fallback;
             layer->surface->output = fallback->wlr;
@@ -2069,7 +2070,7 @@ static void configure_layer_surfaces(Output *output) {
         wlr_scene_node_set_position(&output->layer_trees[layer_index]->node, x, y);
         LayerSurface *layer;
         wl_list_for_each(layer, &layer_surfaces, link) {
-            if (layer->output == output && layer->surface->current.layer == layer_index && layer->scene) {
+            if (layer->output == output && layer->layer_index == layer_index && layer->scene) {
                 wlr_scene_layer_surface_v1_configure(layer->scene, &full, &usable);
             }
         }
@@ -2083,6 +2084,8 @@ static void configure_layer_surfaces(Output *output) {
 static void handle_layer_commit(struct wl_listener *listener, void *data) {
     (void)data;
     LayerSurface *layer = wl_container_of(listener, layer, commit);
+    layer->layer_index = layer->surface->current.layer;
+    if (layer->layer_index < 0 || layer->layer_index > 3) layer->layer_index = 2;
     configure_layer_surfaces(layer->output);
     arrange(layer->output);
 }
@@ -2115,6 +2118,7 @@ static void handle_new_layer_surface(struct wl_listener *listener, void *data) {
     }
     layer->surface = surface;
     layer->output = output;
+    layer->layer_index = layer_index;
     layer->scene = wlr_scene_layer_surface_v1_create(output->layer_trees[layer_index], surface);
     if (!layer->scene) {
         free(layer);

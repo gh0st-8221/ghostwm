@@ -1,34 +1,25 @@
-CC      ?= cc
-PREFIX  ?= /usr/local
-BINDIR  = $(DESTDIR)$(PREFIX)/bin
-SHAREDIR = $(DESTDIR)$(PREFIX)/share
-XSESS   = $(DESTDIR)/usr/share/xsessions
-CFLAGS  ?= -O2
-CFLAGS  += -Wall -Wextra $(shell pkg-config --cflags x11 xext xrandr xcomposite xdamage xrender)
-LDLIBS  = $(shell pkg-config --libs x11 xext xrandr xcomposite xdamage xrender) -lm
+CC ?= cc
+PREFIX ?= /usr/local
+BINDIR = $(DESTDIR)$(PREFIX)/bin
+WAYLAND_SESSIONS = $(DESTDIR)$(PREFIX)/share/wayland-sessions
+WLROOTS_PKG ?= wlroots-0.18
+CFLAGS ?= -O2
+CFLAGS += -std=c11 -Wall -Wextra -Wpedantic -DWLR_USE_UNSTABLE $(shell pkg-config --cflags $(WLROOTS_PKG) wayland-server xkbcommon)
+LDLIBS = $(shell pkg-config --libs $(WLROOTS_PKG) wayland-server xkbcommon) -lm
 
-all: ghostwm
+all: ghostwm-wayland
 
-ghostwm: ghostwm.c
-	$(CC) $(CFLAGS) -o $@ ghostwm.c $(LDFLAGS) $(LDLIBS)
+ghostwm-wayland: ghostwm-wayland.c
+	$(CC) $(CFLAGS) -o $@ $< $(LDFLAGS) $(LDLIBS)
 
-install: ghostwm
-	install -Dm755 ghostwm $(BINDIR)/ghostwm
-	@if [ -f config.toml ]; then install -Dm644 config.toml $(SHAREDIR)/ghostwm/config.toml; fi
-	printf '[Desktop Entry]\nName=ghostwm\nComment=Minimal zoomable WM\nExec=ghostwm\nType=Application\n' > ghostwm.desktop
-	install -Dm644 ghostwm.desktop $(XSESS)/ghostwm.desktop
-	rm -f ghostwm.desktop
-
-install-config:
-	@if [ ! -f config.toml ]; then echo "no config.toml in this dir, skipping"; \
-	elif [ -e $(HOME)/.config/ghostwm/config.toml ]; then echo "config exists, skipping"; \
-	else install -Dm644 config.toml $(HOME)/.config/ghostwm/config.toml; fi
+install: ghostwm-wayland
+	install -Dm755 ghostwm-wayland $(BINDIR)/ghostwm-wayland
+	install -Dm644 ghostwm-wayland.desktop $(WAYLAND_SESSIONS)/ghostwm-wayland.desktop
 
 uninstall:
-	rm -f $(BINDIR)/ghostwm $(XSESS)/ghostwm.desktop
-	rm -rf $(SHAREDIR)/ghostwm
+	rm -f $(BINDIR)/ghostwm-wayland $(WAYLAND_SESSIONS)/ghostwm-wayland.desktop
 
 clean:
-	rm -f ghostwm ghostwm.desktop
+	rm -f ghostwm-wayland
 
-.PHONY: all install install-config uninstall clean
+.PHONY: all install uninstall clean

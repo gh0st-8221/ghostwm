@@ -15,6 +15,7 @@
 #include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_xdg_shell.h>
 #include <wlr/types/wlr_keyboard.h>
+#include <wlr/types/wlr_layer_shell_v1.h>
 #include <wlr/types/wlr_input_device.h>
 #include <wlr/types/wlr_pointer.h>
 #include <wlr/types/wlr_xcursor_manager.h>
@@ -238,6 +239,7 @@ static void open_menu(void);
 static void reorder_outputs(void);
 static void publish_output_configuration(void);
 static void configure_layer_surfaces(Output *output);
+static void handle_new_layer_surface(struct wl_listener *listener, void *data);
 static int set_output_power(Output *output, int enabled);
 static Output *output_target(Output *from, const char *argument);
 static void focus_xclient(XClient *client);
@@ -1586,6 +1588,16 @@ static void handle_output_destroy(struct wl_listener *listener, void *data) {
         }
     }
     XClient *xclient, *xtemporary;
+    LayerSurface *layer;
+    wl_list_for_each(layer, &layer_surfaces, link) {
+        if (layer->output == output && fallback) {
+            int index = layer->surface->current.layer;
+            if (index < 0 || index > 3) index = 2;
+            layer->output = fallback;
+            layer->surface->output = fallback->wlr;
+            wlr_scene_node_reparent(&layer->scene->tree->node, fallback->layer_trees[index]);
+        }
+    }
     wl_list_for_each_safe(xclient, xtemporary, &xclients, link) {
         if (xclient->output == output) {
             xclient->output = fallback;
@@ -1596,8 +1608,12 @@ static void handle_output_destroy(struct wl_listener *listener, void *data) {
         }
     }
     if (output->background) wlr_scene_node_destroy(&output->background->node);
+    for (int i = 0; i < 4; i++) if (output->layer_trees[i]) wlr_scene_node_destroy(&output->layer_trees[i]->node);
     free(output);
-    if (fallback) arrange(fallback);
+    if (fallback) {
+        configure_layer_surfaces(fallback);
+        arrange(fallback);
+    }
     publish_output_configuration();
 }
 
@@ -1621,7 +1637,8 @@ static void handle_new_output(struct wl_listener *listener, void *data) {
     float bg[4];
     rgba(color_bg, bg);
     output->background = wlr_scene_rect_create(background_tree, 1, 1, bg);
-    if (!output->background) {
+    for (int i = 0; i < 4; i++) output->layer_trees[i] = wlr_scene_tree_create(layer_groups[i]);
+    if (!output->background || !output->layer_trees[0] || !output->layer_trees[1] || !output->layer_trees[2] || !output->layer_trees[3]) {
         free(output);
         return;
     }
@@ -1644,6 +1661,7 @@ static void handle_new_output(struct wl_listener *listener, void *data) {
     wl_signal_add(&wlr->events.destroy, &output->destroy);
     wlr_cursor_attach_output_layout(cursor, output_layout);
     if (cursor_manager) wlr_cursor_set_xcursor(cursor, cursor_manager, "left_ptr");
+    configure_layer_surfaces(output);
     arrange(output);
     publish_output_configuration();
 }
@@ -2030,6 +2048,71 @@ static void reorder_outputs(void) {
     wl_list_for_each(output, &outputs, link) arrange(output);
 }
 
+static void configure_layer_surfaces(Output *output) {
+    if (!output) return;
+    int width, height, x, y;
+    if (!output_geometry(output, &width, &height, &x, &y)) return;
+    struct wlr_box full = { .x = 0, .y = 0, .width = width, .height = height };
+    struct wlr_box usable = full;
+    for (int layer_index = 0; layer_index < 4; layer_index++) {
+        wlr_scene_node_set_position(&output->layer_trees[layer_index]->node, x, y);
+        LayerSurface *layer;
+        wl_list_for_each(layer, &layer_surfaces, link) {
+            if (layer->output == output && layer->surface->current.layer == layer_index && layer->scene) {
+                wlr_scene_layer_surface_v1_configure(layer->scene, &full, &usable);
+            }
+        }
+    }
+}
+
+static void handle_layer_commit(struct wl_listener *listener, void *data) {
+    (void)data;
+    LayerSurface *layer = wl_container_of(listener, layer, commit);
+    configure_layer_surfaces(layer->output);
+}
+
+static void handle_layer_destroy(struct wl_listener *listener, void *data) {
+    (void)data;
+    LayerSurface *layer = wl_container_of(listener, layer, destroy);
+    wl_list_remove(&layer->commit.link);
+    wl_list_remove(&layer->destroy.link);
+    wl_list_remove(&layer->link);
+    free(layer);
+}
+
+static void handle_new_layer_surface(struct wl_listener *listener, void *data) {
+    (void)listener;
+    struct wlr_layer_surface_v1 *surface = data;
+    Output *output = output_by_wlr(surface->output);
+    if (!output) output = first_output();
+    if (!output) {
+        wlr_layer_surface_v1_destroy(surface);
+        return;
+    }
+    int layer_index = surface->pending.layer;
+    if (layer_index < 0 || layer_index > 3) layer_index = 2;
+    surface->output = output->wlr;
+    LayerSurface *layer = calloc(1, sizeof(*layer));
+    if (!layer) {
+        wlr_layer_surface_v1_destroy(surface);
+        return;
+    }
+    layer->surface = surface;
+    layer->output = output;
+    layer->scene = wlr_scene_layer_surface_v1_create(output->layer_trees[layer_index], surface);
+    if (!layer->scene) {
+        free(layer);
+        wlr_layer_surface_v1_destroy(surface);
+        return;
+    }
+    layer->commit.notify = handle_layer_commit;
+    layer->destroy.notify = handle_layer_destroy;
+    wl_signal_add(&surface->surface->events.commit, &layer->commit);
+    wl_signal_add(&surface->events.destroy, &layer->destroy);
+    wl_list_insert(&layer_surfaces, &layer->link);
+    configure_layer_surfaces(output);
+}
+
 static void publish_output_configuration(void) {
     if (!output_manager) return;
     struct wlr_output_configuration_v1 *configuration = wlr_output_configuration_v1_create();
@@ -2092,7 +2175,10 @@ static void handle_output_manager_apply(struct wl_listener *listener, void *data
     }
     wlr_cursor_attach_output_layout(cursor, output_layout);
     Output *output;
-    wl_list_for_each(output, &outputs, link) arrange(output);
+    wl_list_for_each(output, &outputs, link) {
+        configure_layer_surfaces(output);
+        arrange(output);
+    }
     publish_output_configuration();
     wlr_output_configuration_v1_send_succeeded(configuration);
     wlr_output_configuration_v1_destroy(configuration);

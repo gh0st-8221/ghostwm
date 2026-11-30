@@ -653,8 +653,10 @@ static void move_to_output(Client *client, Output *target) {
     client->workspace = target->workspace;
     int width, height, ox, oy;
     if (output_geometry(target, &width, &height, &ox, &oy)) {
-        client->x = target->work_x + (target->work_width - client->width) / 2;
-        client->y = target->work_y + (target->work_height - client->height) / 2;
+        int work_width = target->work_width > 0 ? target->work_width : width;
+        int work_height = target->work_height > 0 ? target->work_height : height;
+        client->x = target->work_x + (work_width - client->width) / 2;
+        client->y = target->work_y + (work_height - client->height) / 2;
     }
     arrange(old);
     arrange(target);
@@ -1370,8 +1372,8 @@ static void update_drag(void) {
         int h = drag_origin_height;
         drag_xclient->floating = 1;
         if (drag_mode == 1) {
-            x = clamp_int(x + dx, 0, width - 80);
-            y = clamp_int(y + dy, 0, height - 60);
+            x = clamp_int(x + dx, drag_xclient->output->work_x, drag_xclient->output->work_x + (drag_xclient->output->work_width > 0 ? drag_xclient->output->work_width : width) - 80);
+            y = clamp_int(y + dy, drag_xclient->output->work_y, drag_xclient->output->work_y + (drag_xclient->output->work_height > 0 ? drag_xclient->output->work_height : height) - 60);
         } else {
             w = clamp_int(w + dx, 100, width - x);
             h = clamp_int(h + dy, 80, height - y);

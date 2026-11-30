@@ -14,7 +14,7 @@ LDLIBS = $(shell pkg-config --libs $(WLROOTS_PKG) wayland-server xkbcommon) -lm
 all: protocols ghostwm-wayland
 
 protocols:
-	WAYLAND_PROTOCOLS_DIR=$(WAYLAND_PROTOCOLS_DIR) WLR_PROTOCOLS_DIR=$(WLR_PROTOCOLS_DIR) ./scripts/gen-protocol-headers.sh $(PROTOCOLS_DIR) $(WLROOTS_INCLUDEDIR)
+	WAYLAND_PROTOCOLS_DIR=$(WAYLAND_PROTOCOLS_DIR) WLR_PROTOCOLS_DIR=$(WLR_PROTOCOLS_DIR) sh ./scripts/gen-protocol-headers.sh $(PROTOCOLS_DIR) $(WLROOTS_INCLUDEDIR)
 
 ghostwm-wayland: ghostwm-wayland.c | protocols
 	$(CC) $(CFLAGS) -o $@ $< $(LDFLAGS) $(LDLIBS)

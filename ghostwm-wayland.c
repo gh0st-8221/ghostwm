@@ -2011,7 +2011,7 @@ static void handle_cursor_button(struct wl_listener *listener, void *data) {
             } else if (dragged->output->tiling && !dragged->floating) {
                 double tx, ty;
                 struct wlr_scene_node *target_node = wlr_scene_node_at(&scene->tree.node, cursor->x, cursor->y, &tx, &ty);
-                struct wlr_scene_surface *target_surface = target_node ? wlr_scene_surface_from_node(target_node) : NULL;
+                struct wlr_scene_surface *target_surface = target_node ? scene_surface_from_node_018(target_node) : NULL;
                 Client *target = target_surface ? client_from_surface(target_surface->surface) : NULL;
                 if (target && target != dragged) {
                     struct wl_list *a = &dragged->link;

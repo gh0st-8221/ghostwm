@@ -15,7 +15,7 @@ Native Wayland compositor in C using wlroots 0.18. The original X11 window manag
 - Rofi-based Alt-Tab switcher for native Wayland and XWayland windows
 - Keyboard shortcuts, autostart and SIGUSR1 configuration reload
 - Output-management protocol for `wlr-randr` and `kanshi`
-- Idle display power control through wlroots output state
+- Output-power-management protocol and idle display timeout
 - Native Wayland cursor handling and focus-follows-mouse
 - Layer-shell panels and backgrounds with exclusive-zone work-area support
 - Foreign-toplevel integration for taskbars and window switchers

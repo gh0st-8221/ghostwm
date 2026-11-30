@@ -60,6 +60,13 @@ struct Client {
     struct wlr_scene_tree *tree;
     struct wlr_scene_tree *decoration_tree;
     struct wlr_scene_rect *borders[4];
+    struct wlr_foreign_toplevel_handle_v1 *foreign;
+    Output *foreign_output;
+    struct wl_listener foreign_activate;
+    struct wl_listener foreign_close;
+    struct wl_listener foreign_fullscreen;
+    struct wl_listener foreign_maximize;
+    struct wl_listener foreign_minimize;
     struct wl_listener map;
     struct wl_listener unmap;
     struct wl_listener destroy;

@@ -2080,8 +2080,16 @@ static void handle_output_destroy(struct wl_listener *listener, void *data) {
         }
         sync_foreign_output(client->foreign, &client->foreign_output, fallback);
         client->output = fallback;
-        if (fallback) client->workspace = fallback->workspace;
-        else wlr_scene_node_set_enabled(&client->tree->node, false);
+        if (fallback) {
+            client->workspace = fallback->workspace;
+            int width, height, x, y;
+            if (output_geometry(fallback, &width, &height, &x, &y)) {
+                int work_width = fallback->work_width > 0 ? fallback->work_width : width;
+                int work_height = fallback->work_height > 0 ? fallback->work_height : height;
+                client->x = fallback->work_x + (work_width - client->width) / 2;
+                client->y = fallback->work_y + (work_height - client->height) / 2;
+            }
+        } else wlr_scene_node_set_enabled(&client->tree->node, false);
     }
     XClient *xclient, *xtemporary;
     wl_list_for_each_safe(xclient, xtemporary, &xclients, link) {

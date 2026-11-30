@@ -2286,6 +2286,7 @@ static void handle_toplevel_map(struct wl_listener *listener, void *data) {
     (void)data;
     Client *client = wl_container_of(listener, client, map);
     client->mapped = 1;
+    if (!client->creation_order) client->creation_order = ++creation_counter;
     arrange(client->output);
     focus_client(client);
 }

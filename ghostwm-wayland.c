@@ -108,6 +108,7 @@ struct Output {
     struct wlr_output *wlr;
     struct wl_listener frame;
     struct wl_listener request_state;
+    struct wl_listener commit;
     struct wl_listener destroy;
     struct wlr_scene_rect *background;
     int workspace;
@@ -439,7 +440,14 @@ static void switch_workspace(Output *output, int workspace) {
     if (!output || workspace < 0 || workspace >= workspace_count || output->workspace == workspace) return;
     output->workspace = workspace;
     arrange(output);
-    focus_client(current_client(output));
+    Client *native = current_client(output);
+    XClient *xbest = NULL;
+    XClient *xclient;
+    wl_list_for_each(xclient, &xclients, link) {
+        if (xclient->output == output && xclient_visible(xclient) && (!xbest || xclient->focus_order > xbest->focus_order)) xbest = xclient;
+    }
+    if (xbest && (!native || xbest->focus_order > native->focus_order)) focus_xclient(xbest);
+    else focus_client(native);
 }
 
 static void toggle_minimize(Client *client) {
@@ -543,6 +551,7 @@ static void load_config(void) {
     setup_command[0] = 0;
     default_monitor[0] = 0;
     monitor_order[0] = 0;
+    sleep_timeout = 0;
     const char *home = getenv("HOME");
     if (!home) return;
     char path[1024];
@@ -1208,6 +1217,12 @@ static void handle_output_frame(struct wl_listener *listener, void *data) {
     if (scene_output) wlr_scene_output_send_frame_done(scene_output, &now);
 }
 
+static void handle_output_commit(struct wl_listener *listener, void *data) {
+    (void)data;
+    Output *output = wl_container_of(listener, output, commit);
+    arrange(output);
+}
+
 static void handle_output_request_state(struct wl_listener *listener, void *data) {
     Output *output = wl_container_of(listener, output, request_state);
     struct wlr_output_event_request_state *event = data;
@@ -1229,6 +1244,7 @@ static void handle_output_destroy(struct wl_listener *listener, void *data) {
     if (focused && focused->output == output) focus_client(NULL);
     wl_list_remove(&output->frame.link);
     wl_list_remove(&output->request_state.link);
+    wl_list_remove(&output->commit.link);
     wl_list_remove(&output->destroy.link);
     if (output->background) wlr_scene_node_destroy(&output->background->node);
     wl_list_remove(&output->link);
@@ -1271,9 +1287,11 @@ static void handle_new_output(struct wl_listener *listener, void *data) {
     }
     output->frame.notify = handle_output_frame;
     output->request_state.notify = handle_output_request_state;
+    output->commit.notify = handle_output_commit;
     output->destroy.notify = handle_output_destroy;
     wl_signal_add(&wlr->events.frame, &output->frame);
     wl_signal_add(&wlr->events.request_state, &output->request_state);
+    wl_signal_add(&wlr->events.commit, &output->commit);
     wl_signal_add(&wlr->events.destroy, &output->destroy);
     wlr_cursor_attach_output_layout(cursor, output_layout);
     arrange(output);
@@ -1417,6 +1435,7 @@ static void handle_xwayland_map(struct wl_listener *listener, void *data) {
     client->old_height = client->height;
     wlr_scene_node_set_position(&client->tree->node, client->x, client->y);
     wlr_scene_node_set_enabled(&client->tree->node, !client->surface->minimized);
+    arrange(client->output);
     focus_xclient(client);
 }
 
@@ -1610,6 +1629,7 @@ static void reorder_outputs(void) {
         x += width;
     }
     wlr_cursor_attach_output_layout(cursor, output_layout);
+    wl_list_for_each(output, &outputs, link) arrange(output);
 }
 
 static void handle_sigusr1(int signal_number, void *data) {

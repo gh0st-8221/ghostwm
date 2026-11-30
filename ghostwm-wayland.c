@@ -467,6 +467,7 @@ static void load_config(void) {
     keybinding_count = 0;
     setup_command[0] = 0;
     default_monitor[0] = 0;
+    monitor_order[0] = 0;
     const char *home = getenv("HOME");
     if (!home) return;
     char path[1024];
@@ -505,6 +506,12 @@ static void load_config(void) {
             else if (!strcmp(key, "default_width")) default_width = clamp_int(atoi(value), 100, 16000);
             else if (!strcmp(key, "default_height")) default_height = clamp_int(atoi(value), 100, 16000);
             else if (!strcmp(key, "workspaces")) workspace_count = clamp_int(atoi(value), 1, MAX_WS);
+            else if (!strcmp(key, "sleep_timeout")) sleep_timeout = clamp_int(atoi(value), 0, 86400);
+        } else if (!strcmp(section, "colors") && quoted) {
+            if (!strcmp(key, "bg")) color_bg = (uint32_t)strtoul(value, NULL, 0);
+            else if (!strcmp(key, "fg")) color_fg = (uint32_t)strtoul(value, NULL, 0);
+            else if (!strcmp(key, "border")) color_border = (uint32_t)strtoul(value, NULL, 0);
+            else if (!strcmp(key, "focus")) color_focus = (uint32_t)strtoul(value, NULL, 0);
         } else if (!strcmp(section, "monitors") && quoted) {
             if (!strcmp(key, "setup")) snprintf(setup_command, sizeof(setup_command), "%s", value);
             else if (!strcmp(key, "default")) snprintf(default_monitor, sizeof(default_monitor), "%s", value);

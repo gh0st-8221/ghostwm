@@ -1865,6 +1865,7 @@ static void handle_xwayland_map(struct wl_listener *listener, void *data) {
         }
     }
     client->output = output_at(client->surface->x, client->surface->y);
+    client->workspace = client->output ? client->output->workspace : 0;
     if (client->surface->parent) {
         XClient *parent;
         wl_list_for_each(parent, &xclients, link) if (parent->surface == client->surface->parent) {
@@ -1874,7 +1875,6 @@ static void handle_xwayland_map(struct wl_listener *listener, void *data) {
             break;
         }
     }
-    client->workspace = client->output ? client->output->workspace : 0;
     client->x = client->surface->x;
     client->y = client->surface->y;
     client->width = client->surface->width > 0 ? client->surface->width : default_width;

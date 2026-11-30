@@ -132,6 +132,10 @@ struct Output {
     struct wl_listener destroy;
     struct wlr_scene_rect *background;
     struct wlr_scene_tree *layer_trees[4];
+    int work_x;
+    int work_y;
+    int work_width;
+    int work_height;
     int workspace;
     int tiling;
     char name[64];
@@ -409,6 +413,10 @@ static void arrange(Output *output) {
         wlr_scene_rect_set_size(output->background, width, height);
         wlr_scene_node_set_position(&output->background->node, ox, oy);
     }
+    int area_x = output->work_x;
+    int area_y = output->work_y;
+    int area_width = output->work_width > 0 ? output->work_width : width;
+    int area_height = output->work_height > 0 ? output->work_height : height;
     Client *visible[MAX_CLIENTS];
     size_t count = 0;
     Client *client;
@@ -429,25 +437,25 @@ static void arrange(Output *output) {
     }
     size_t total = count + xcount;
     int gap = border_width * 2;
-    int half = width / 2;
+    int half = area_width / 2;
     for (size_t i = 0; i < total; i++) {
-        int x = 0;
-        int y = 0;
-        int w = width;
-        int h = height;
+        int x = area_x;
+        int y = area_y;
+        int w = area_width;
+        int h = area_height;
         if (total == 1) {
-            w = width - gap;
-            h = height - gap;
+            w = area_width - gap;
+            h = area_height - gap;
         } else if (output->tiling && total > 1) {
             if (i == 0) {
                 w = half - gap;
-                h = height - gap;
+                h = area_height - gap;
             } else {
                 int rows = (int)total - 1;
-                int row_height = height / rows;
-                x = half;
-                y = (int)(i - 1) * row_height;
-                w = width - half - gap;
+                int row_height = area_height / rows;
+                x = area_x + half;
+                y = area_y + (int)(i - 1) * row_height;
+                w = area_width - half - gap;
                 h = row_height - gap;
             }
         }
@@ -464,10 +472,10 @@ static void arrange(Output *output) {
                 client->x = (width - client->width) / 2;
                 client->y = (height - client->height) / 2;
             }
-            client->x = clamp_int(client->x, 0, width - 80);
-            client->y = clamp_int(client->y, 0, height - 60);
-            client->width = clamp_int(client->width, 100, width - client->x);
-            client->height = clamp_int(client->height, 80, height - client->y);
+            client->x = clamp_int(client->x, area_x, area_x + area_width - 80);
+            client->y = clamp_int(client->y, area_y, area_y + area_height - 60);
+            client->width = clamp_int(client->width, 100, area_x + area_width - client->x);
+            client->height = clamp_int(client->height, 80, area_y + area_height - client->y);
             place_client(client, client->x, client->y, client->width, client->height);
         }
     }
@@ -477,9 +485,9 @@ static void arrange(Output *output) {
         else if (xclient->floating || !output->tiling) {
             int local_x = xclient->x - ox;
             int local_y = xclient->y - oy;
-            local_x = clamp_int(local_x, 0, width - 80);
-            local_y = clamp_int(local_y, 0, height - 60);
-            place_xclient(xclient, local_x, local_y, clamp_int(xclient->width, 100, width - local_x), clamp_int(xclient->height, 80, height - local_y));
+            local_x = clamp_int(local_x, area_x, area_x + area_width - 80);
+            local_y = clamp_int(local_y, area_y, area_y + area_height - 60);
+            place_xclient(xclient, local_x, local_y, clamp_int(xclient->width, 100, area_x + area_width - local_x), clamp_int(xclient->height, 80, area_y + area_height - local_y));
         }
     }
 }
@@ -1566,7 +1574,10 @@ static void handle_output_frame(struct wl_listener *listener, void *data) {
 static void handle_output_request_state(struct wl_listener *listener, void *data) {
     Output *output = wl_container_of(listener, output, request_state);
     struct wlr_output_event_request_state *event = data;
-    if (wlr_output_commit_state(output->wlr, event->state)) arrange(output);
+    if (wlr_output_commit_state(output->wlr, event->state)) {
+        configure_layer_surfaces(output);
+        arrange(output);
+    }
 }
 
 static void handle_output_destroy(struct wl_listener *listener, void *data) {
@@ -2063,12 +2074,17 @@ static void configure_layer_surfaces(Output *output) {
             }
         }
     }
+    output->work_x = usable.x;
+    output->work_y = usable.y;
+    output->work_width = usable.width;
+    output->work_height = usable.height;
 }
 
 static void handle_layer_commit(struct wl_listener *listener, void *data) {
     (void)data;
     LayerSurface *layer = wl_container_of(listener, layer, commit);
     configure_layer_surfaces(layer->output);
+    arrange(layer->output);
 }
 
 static void handle_layer_destroy(struct wl_listener *listener, void *data) {
@@ -2111,6 +2127,7 @@ static void handle_new_layer_surface(struct wl_listener *listener, void *data) {
     wl_signal_add(&surface->events.destroy, &layer->destroy);
     wl_list_insert(&layer_surfaces, &layer->link);
     configure_layer_surfaces(output);
+    arrange(output);
 }
 
 static void publish_output_configuration(void) {

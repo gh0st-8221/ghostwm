@@ -51,6 +51,7 @@ typedef struct Keyboard Keyboard;
 typedef struct XClient XClient;
 typedef struct LayerSurface LayerSurface;
 typedef struct Decoration Decoration;
+typedef struct IdleInhibitor IdleInhibitor;
 
 struct Client {
     struct wl_list link;
@@ -142,6 +143,10 @@ struct LayerSurface {
     int layer_index;
     struct wl_listener commit;
     struct wl_listener new_popup;
+    struct wl_listener destroy;
+};
+
+struct IdleInhibitor {
     struct wl_listener destroy;
 };
 
@@ -1746,6 +1751,8 @@ static void handle_cursor_button(struct wl_listener *listener, void *data) {
 
 static void handle_cursor_axis(struct wl_listener *listener, void *data) {
     (void)listener;
+    reset_idle_timer();
+    if (idle_notifier) wlr_idle_notifier_v1_notify_activity(idle_notifier, seat);
     struct wlr_pointer_axis_event *event = data;
     wlr_seat_pointer_notify_axis(seat, event->time_msec, event->orientation, event->delta, event->delta_discrete, event->source, event->relative_direction);
 }
@@ -2641,9 +2648,22 @@ static void handle_power_manager_set_mode(struct wl_listener *listener, void *da
     set_output_power(output_by_wlr(event->output), event->mode == ZWLR_OUTPUT_POWER_V1_MODE_ON);
 }
 
+static void handle_idle_inhibitor_destroy(struct wl_listener *listener, void *data) {
+    (void)data;
+    IdleInhibitor *state = wl_container_of(listener, state, destroy);
+    wl_list_remove(&state->destroy.link);
+    free(state);
+    reset_idle_timer();
+}
+
 static void handle_new_idle_inhibitor(struct wl_listener *listener, void *data) {
     (void)listener;
-    (void)data;
+    struct wlr_idle_inhibitor_v1 *inhibitor = data;
+    IdleInhibitor *state = calloc(1, sizeof(*state));
+    if (state) {
+        state->destroy.notify = handle_idle_inhibitor_destroy;
+        wl_signal_add(&inhibitor->events.destroy, &state->destroy);
+    }
     reset_idle_timer();
 }
 

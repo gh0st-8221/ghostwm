@@ -687,7 +687,7 @@ static void handle_output_frame(struct wl_listener *listener, void *data) {
     (void)data;
     Output *output = wl_container_of(listener, output, frame);
     struct wlr_scene_output *scene_output = wlr_scene_get_scene_output(scene, output->wlr);
-    if (scene_output) wlr_scene_output_commit(scene_output, NULL);
+    if (scene_output) wlr_scene_output_commit(scene_output);
     struct timespec now;
     clock_gettime(CLOCK_MONOTONIC, &now);
     if (scene_output) wlr_scene_output_send_frame_done(scene_output, &now);
@@ -729,7 +729,6 @@ static void handle_new_output(struct wl_listener *listener, void *data) {
     wl_list_insert(&outputs, &output->link);
     wlr_output_layout_add_auto(output_layout, wlr);
     output->tree = wlr_scene_tree_create(&scene->tree);
-    wlr_scene_output_create(scene, wlr);
     output->frame.notify = handle_output_frame;
     output->destroy.notify = handle_output_destroy;
     wl_signal_add(&wlr->events.frame, &output->frame);

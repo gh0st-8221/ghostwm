@@ -2026,23 +2026,23 @@ static void reorder_outputs(void) {
     if (!monitor_order[0]) return;
     Output *ordered[MAX_OUTPUTS];
     int used[MAX_OUTPUTS] = {0};
+    int widths[MAX_OUTPUTS] = {0};
+    int heights[MAX_OUTPUTS] = {0};
     size_t count = 0;
     Output *output;
     char config[sizeof(monitor_order)];
     snprintf(config, sizeof(config), "%s", monitor_order);
     char *save = NULL;
     for (char *token = strtok_r(config, " ,", &save); token && count < MAX_OUTPUTS; token = strtok_r(NULL, " ,", &save)) {
-        int width = 0, height = 0;
-        int has_size = sscanf(token, "%dx%d", &width, &height) == 2;
+        int target_width = 0, target_height = 0;
+        int has_size = sscanf(token, "%dx%d", &target_width, &target_height) == 2;
         size_t index = 0;
         wl_list_for_each(output, &outputs, link) {
             if (index >= MAX_OUTPUTS) break;
+            int width, height, x, y;
+            output_geometry(output, &width, &height, &x, &y);
             int match = !strcmp(output->name, token);
-            if (has_size) {
-                int ow, oh, ox, oy;
-                output_geometry(output, &ow, &oh, &ox, &oy);
-                match = ow == width && oh == height;
-            }
+            if (has_size) match = width == target_width && height == target_height;
             if (!used[index] && match) {
                 ordered[count++] = output;
                 used[index] = 1;
@@ -2058,20 +2058,21 @@ static void reorder_outputs(void) {
     }
     int max_height = 0;
     for (size_t i = 0; i < count; i++) {
-        int width, height, x, y;
-        output_geometry(ordered[i], &width, &height, &x, &y);
-        if (height > max_height) max_height = height;
+        int x, y;
+        output_geometry(ordered[i], &widths[i], &heights[i], &x, &y);
+        if (heights[i] > max_height) max_height = heights[i];
         wlr_output_layout_remove(output_layout, ordered[i]->wlr);
     }
     int x = 0;
     for (size_t i = 0; i < count; i++) {
-        int width, height, old_x, old_y;
-        output_geometry(ordered[i], &width, &height, &old_x, &old_y);
-        wlr_output_layout_add(output_layout, ordered[i]->wlr, x, (max_height - height) / 2);
-        x += width;
+        wlr_output_layout_add(output_layout, ordered[i]->wlr, x, (max_height - heights[i]) / 2);
+        x += widths[i];
     }
     wlr_cursor_attach_output_layout(cursor, output_layout);
-    wl_list_for_each(output, &outputs, link) arrange(output);
+    for (size_t i = 0; i < count; i++) {
+        configure_layer_surfaces(ordered[i]);
+        arrange(ordered[i]);
+    }
 }
 
 static void configure_layer_surfaces(Output *output) {

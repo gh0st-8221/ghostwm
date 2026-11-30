@@ -106,6 +106,7 @@ struct XClient {
     struct wl_listener request_resize;
     struct wl_listener request_fullscreen;
     struct wl_listener request_activate;
+    struct wl_listener request_close;
     struct wl_listener request_minimize;
     struct wl_listener set_title;
     struct wl_listener set_class;
@@ -2037,6 +2038,12 @@ static void handle_xwayland_request_resize(struct wl_listener *listener, void *d
     begin_xclient_drag(client, 2, event->edges, BTN_LEFT);
 }
 
+static void handle_xwayland_request_close(struct wl_listener *listener, void *data) {
+    (void)data;
+    XClient *client = wl_container_of(listener, client, request_close);
+    wlr_xwayland_surface_close(client->surface);
+}
+
 static void handle_xwayland_request_activate(struct wl_listener *listener, void *data) {
     (void)data;
     XClient *client = wl_container_of(listener, client, request_activate);
@@ -2132,6 +2139,7 @@ static void handle_xwayland_destroy(struct wl_listener *listener, void *data) {
     wl_list_remove(&client->request_move.link);
     wl_list_remove(&client->request_resize.link);
     wl_list_remove(&client->request_activate.link);
+    wl_list_remove(&client->request_close.link);
     wl_list_remove(&client->request_fullscreen.link);
     wl_list_remove(&client->request_minimize.link);
     wl_list_remove(&client->set_title.link);
@@ -2160,6 +2168,7 @@ static void handle_new_xwayland_surface(struct wl_listener *listener, void *data
     client->request_move.notify = handle_xwayland_request_move;
     client->request_resize.notify = handle_xwayland_request_resize;
     client->request_activate.notify = handle_xwayland_request_activate;
+    client->request_close.notify = handle_xwayland_request_close;
     client->request_fullscreen.notify = handle_xwayland_request_fullscreen;
     client->request_minimize.notify = handle_xwayland_request_minimize;
     client->set_title.notify = handle_xwayland_title;
@@ -2170,6 +2179,7 @@ static void handle_new_xwayland_surface(struct wl_listener *listener, void *data
     wl_signal_add(&surface->events.request_move, &client->request_move);
     wl_signal_add(&surface->events.request_resize, &client->request_resize);
     wl_signal_add(&surface->events.request_activate, &client->request_activate);
+    wl_signal_add(&surface->events.request_close, &client->request_close);
     wl_signal_add(&surface->events.request_fullscreen, &client->request_fullscreen);
     wl_signal_add(&surface->events.request_minimize, &client->request_minimize);
     wl_signal_add(&surface->events.set_title, &client->set_title);

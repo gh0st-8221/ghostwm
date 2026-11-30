@@ -15,6 +15,7 @@
 #include <wlr/types/wlr_xdg_output_v1.h>
 #include <wlr/types/wlr_scene.h>
 #include <wlr/types/wlr_seat.h>
+#include <wlr/types/wlr_session_lock_v1.h>
 #include <wlr/types/wlr_xdg_shell.h>
 #include <wlr/types/wlr_xdg_decoration_v1.h>
 #include <wlr/types/wlr_keyboard.h>
@@ -61,6 +62,7 @@ typedef struct XClient XClient;
 typedef struct LayerSurface LayerSurface;
 typedef struct Decoration Decoration;
 typedef struct IdleInhibitor IdleInhibitor;
+typedef struct LockSurface LockSurface;
 
 struct Client {
     struct wl_list link;
@@ -169,6 +171,15 @@ struct LayerSurface {
     struct wl_listener destroy;
 };
 
+struct LockSurface {
+    struct wl_list link;
+    struct wlr_session_lock_surface_v1 *surface;
+    struct wlr_scene_tree *tree;
+    Output *output;
+    struct wl_listener commit;
+    struct wl_listener destroy;
+};
+
 struct IdleInhibitor {
     struct wl_listener destroy;
 };
@@ -195,6 +206,7 @@ struct Output {
     struct wl_listener destroy;
     struct wlr_scene_rect *background;
     struct wlr_scene_tree *layer_trees[4];
+    struct wlr_scene_rect *lock_background;
     int work_x;
     int work_y;
     int work_width;
@@ -237,6 +249,14 @@ static struct wlr_idle_notifier_v1 *idle_notifier;
 static struct wlr_keyboard_shortcuts_inhibit_manager_v1 *shortcuts_inhibit_manager;
 static struct wlr_foreign_toplevel_manager_v1 *foreign_manager;
 static struct wlr_xdg_activation_v1 *activation_manager;
+static struct wlr_session_lock_manager_v1 *lock_manager;
+static struct wlr_session_lock_v1 *session_lock;
+static struct wlr_scene_tree *lock_tree;
+static struct wl_listener new_lock;
+static struct wl_listener lock_new_surface;
+static struct wl_listener lock_unlock;
+static struct wl_listener lock_destroy;
+static int locked;
 static struct wl_listener activation_request;
 static struct wl_listener new_idle_inhibitor;
 static struct wl_listener new_shortcuts_inhibitor;
@@ -259,6 +279,7 @@ static struct wl_list clients;
 static struct wl_list keyboards;
 static struct wl_list xclients;
 static struct wl_list layer_surfaces;
+static struct wl_list lock_surfaces;
 static Client *focused;
 static XClient *focused_xclient;
 static struct wlr_surface *pointer_surface;
@@ -325,6 +346,8 @@ static void configure_layer_surfaces(Output *output);
 static void handle_new_layer_surface(struct wl_listener *listener, void *data);
 static void handle_new_decoration(struct wl_listener *listener, void *data);
 static void handle_activation_request(struct wl_listener *listener, void *data);
+static void handle_new_lock(struct wl_listener *listener, void *data);
+static void handle_lock_new_surface(struct wl_listener *listener, void *data);
 static int set_output_power(Output *output, int enabled);
 static Output *output_target(Output *from, const char *argument);
 static void focus_xclient(XClient *client);
@@ -3023,6 +3046,7 @@ int main(void) {
     wl_list_init(&keyboards);
     wl_list_init(&xclients);
     wl_list_init(&layer_surfaces);
+    wl_list_init(&lock_surfaces);
     load_config();
     display = wl_display_create();
     if (!display) return 1;

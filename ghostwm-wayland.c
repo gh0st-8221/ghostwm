@@ -824,6 +824,34 @@ static void move_direction(int direction) {
     if (!moving_client && !moving_xclient) return;
     int width, height, ox, oy;
     output_geometry(output, &width, &height, &ox, &oy);
+    if (!output->tiling) {
+        int x = moving_client ? moving_client->x : moving_xclient->x - ox;
+        int y = moving_client ? moving_client->y : moving_xclient->y - oy;
+        if (direction == 0) x -= 50;
+        else if (direction == 1) x += 50;
+        else if (direction == 2) y -= 50;
+        else y += 50;
+        int window_width = moving_client ? moving_client->width : moving_xclient->width;
+        int window_height = moving_client ? moving_client->height : moving_xclient->height;
+        x = clamp_int(x, 0, width - window_width - border_width * 2);
+        y = clamp_int(y, 0, height - window_height - border_width * 2);
+        if (moving_client) place_client(moving_client, x, y, window_width, window_height);
+        else place_xclient(moving_xclient, x, y, window_width, window_height);
+        arrange(output);
+        if (moving_client) {
+            focus_client(moving_client);
+            warp_client(moving_client);
+        } else {
+            focus_xclient(moving_xclient);
+            warp_xclient(moving_xclient);
+        }
+        return;
+    }
+    int unused_width, unused_height, unused_x, unused_y;
+    (void)unused_width;
+    (void)unused_height;
+    (void)unused_x;
+    (void)unused_y;
     double cx = moving_client ? ox + moving_client->x + moving_client->width / 2.0 : moving_xclient->x + moving_xclient->width / 2.0;
     double cy = moving_client ? oy + moving_client->y + moving_client->height / 2.0 : moving_xclient->y + moving_xclient->height / 2.0;
     double best_score = 1e30;
@@ -1261,7 +1289,12 @@ static void handle_keyboard_destroy(struct wl_listener *listener, void *data) {
 static void new_keyboard(struct wlr_input_device *device) {
     struct wlr_keyboard *keyboard = wlr_keyboard_from_input_device(device);
     struct xkb_context *context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+    if (!context) return;
     struct xkb_keymap *keymap = xkb_keymap_new_from_names(context, NULL, XKB_KEYMAP_COMPILE_NO_FLAGS);
+    if (!keymap) {
+        xkb_context_unref(context);
+        return;
+    }
     wlr_keyboard_set_keymap(keyboard, keymap);
     xkb_keymap_unref(keymap);
     xkb_context_unref(context);
@@ -1361,7 +1394,7 @@ static void notify_pointer_focus(uint32_t time_msec) {
 static void handle_request_cursor(struct wl_listener *listener, void *data) {
     (void)listener;
     struct wlr_seat_pointer_request_set_cursor_event *event = data;
-    if (!wlr_seat_client_validate_event_serial(event->seat_client, event->serial)) return;
+    if (!event->seat_client || !wlr_seat_client_validate_event_serial(event->seat_client, event->serial)) return;
     wlr_cursor_set_surface(cursor, event->surface, event->hotspot_x, event->hotspot_y);
 }
 
@@ -2080,6 +2113,7 @@ static void reload_config(void) {
 
 static void setup_cursor(void) {
     cursor = wlr_cursor_create();
+    if (!cursor) return;
     cursor_manager = wlr_xcursor_manager_create(NULL, 24);
     if (cursor_manager) {
         wlr_xcursor_manager_load(cursor_manager, 1);
@@ -2131,6 +2165,7 @@ int main(void) {
     if (!xdg_shell) return 1;
     seat = wlr_seat_create(display, "seat0");
     setup_cursor();
+    if (!cursor) return 1;
     if (output_manager) {
         output_manager_apply.notify = handle_output_manager_apply;
         output_manager_test.notify = handle_output_manager_test;

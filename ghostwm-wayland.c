@@ -252,6 +252,7 @@ static void reset_idle_timer(void);
 static void open_menu(void);
 static void reorder_outputs(void);
 static void publish_output_configuration(void);
+static void update_xwayland_workareas(void);
 static void configure_layer_surfaces(Output *output);
 static void handle_new_layer_surface(struct wl_listener *listener, void *data);
 static int set_output_power(Output *output, int enabled);
@@ -2194,6 +2195,7 @@ static void handle_xwayland_ready(struct wl_listener *listener, void *data) {
     (void)listener;
     (void)data;
     wlr_xwayland_set_seat(xwayland, seat);
+    update_xwayland_workareas();
     if (xwayland->display_name) setenv("DISPLAY", xwayland->display_name, 1);
     if (!autostart_started) {
         run_autostart();
@@ -2309,6 +2311,7 @@ static void handle_layer_commit(struct wl_listener *listener, void *data) {
     if (layer->layer_index < 0 || layer->layer_index > 3) layer->layer_index = 2;
     configure_layer_surfaces(layer->output);
     arrange(layer->output);
+    update_xwayland_workareas();
 }
 
 static void handle_layer_new_popup(struct wl_listener *listener, void *data) {
@@ -2362,6 +2365,24 @@ static void handle_new_layer_surface(struct wl_listener *listener, void *data) {
     wl_list_insert(&layer_surfaces, &layer->link);
     configure_layer_surfaces(output);
     arrange(output);
+}
+
+static void update_xwayland_workareas(void) {
+    if (!xwayland) return;
+    Output *output = first_output();
+    if (!output) return;
+    int width, height, x, y;
+    if (!output_geometry(output, &width, &height, &x, &y)) return;
+    int work_width = output->work_width > 0 ? output->work_width : width;
+    int work_height = output->work_height > 0 ? output->work_height : height;
+    struct wlr_box workareas[MAX_WS];
+    for (int i = 0; i < workspace_count; i++) {
+        workareas[i].x = x + output->work_x;
+        workareas[i].y = y + output->work_y;
+        workareas[i].width = work_width;
+        workareas[i].height = work_height;
+    }
+    wlr_xwayland_set_workareas(xwayland, workareas, workspace_count);
 }
 
 static void publish_output_configuration(void) {
@@ -2461,6 +2482,7 @@ static void reload_config(void) {
     Output *output;
     wl_list_for_each(output, &outputs, link) arrange(output);
     publish_output_configuration();
+    update_xwayland_workareas();
     run_autostart();
 }
 

@@ -1632,7 +1632,11 @@ static void handle_output_destroy(struct wl_listener *listener, void *data) {
         if (fallback) {
             xclient->workspace = fallback->workspace;
             int width, height, x, y;
-            if (output_geometry(fallback, &width, &height, &x, &y)) place_xclient(xclient, (fallback->work_width - xclient->width) / 2, (fallback->work_height - xclient->height) / 2, xclient->width, xclient->height);
+            if (output_geometry(fallback, &width, &height, &x, &y)) {
+                int work_width = fallback->work_width > 0 ? fallback->work_width : width;
+                int work_height = fallback->work_height > 0 ? fallback->work_height : height;
+                place_xclient(xclient, fallback->work_x + (work_width - xclient->width) / 2, fallback->work_y + (work_height - xclient->height) / 2, xclient->width, xclient->height);
+            }
         } else {
             if (xclient->tree) wlr_scene_node_set_enabled(&xclient->tree->node, false);
             if (xclient->decoration_tree) wlr_scene_node_set_enabled(&xclient->decoration_tree->node, false);
@@ -1694,6 +1698,8 @@ static void handle_new_output(struct wl_listener *listener, void *data) {
     output->background = wlr_scene_rect_create(background_tree, 1, 1, bg);
     for (int i = 0; i < 4; i++) output->layer_trees[i] = wlr_scene_tree_create(layer_groups[i]);
     if (!output->background || !output->layer_trees[0] || !output->layer_trees[1] || !output->layer_trees[2] || !output->layer_trees[3]) {
+        if (output->background) wlr_scene_node_destroy(&output->background->node);
+        for (int i = 0; i < 4; i++) if (output->layer_trees[i]) wlr_scene_node_destroy(&output->layer_trees[i]->node);
         free(output);
         return;
     }

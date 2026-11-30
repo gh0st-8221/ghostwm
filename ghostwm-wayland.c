@@ -409,6 +409,10 @@ static int xclient_visible(XClient *client) {
     return client->surface->mapped && !client->minimized && client->output && client->workspace == client->output->workspace;
 }
 
+static int xclient_focusable(XClient *client) {
+    return client && (!client->surface->override_redirect || wlr_xwayland_surface_override_redirect_wants_focus(client->surface));
+}
+
 static void update_xclient_decorations(XClient *client) {
     if (!client || !client->decoration_tree) return;
     int bw = client->fullscreen ? 0 : border_width;
@@ -1975,7 +1979,7 @@ static void handle_cursor_button(struct wl_listener *listener, void *data) {
             return;
         }
         if (client) focus_client(client);
-        else if (xclient) focus_xclient(xclient);
+        else if (xclient && xclient_focusable(xclient)) focus_xclient(xclient);
     } else if (drag_mode && event->button == drag_button) {
         Client *dragged = drag_client;
         XClient *xdragged = drag_xclient;
@@ -2481,7 +2485,7 @@ static void handle_new_toplevel(struct wl_listener *listener, void *data) {
 }
 
 static void focus_xclient(XClient *client) {
-    if (locked && client) return;
+    if ((locked && client) || (client && !xclient_focusable(client))) return;
     if (focused) {
         wlr_xdg_toplevel_set_activated(focused->xdg, false);
         if (focused->foreign) wlr_foreign_toplevel_handle_v1_set_activated(focused->foreign, false);

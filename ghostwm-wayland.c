@@ -612,19 +612,16 @@ static void execute_command(const char *command) {
     else if (!strncmp(command, "workspace ", 10)) switch_workspace(output, atoi(command + 10) - 1);
     else if (!strncmp(command, "move-to-workspace ", 18)) move_to_workspace(client, atoi(command + 18) - 1);
     else if (!strncmp(command, "send-to-monitor ", 16)) {
-        Output *target;
-        wl_list_for_each(target, &outputs, link) {
-            if (!strcmp(target->name, command + 16)) {
-                move_to_output(client, target);
-                break;
-            }
-        }
+        Output *target = output_target(output, command + 16);
+        if (target) move_to_output(client, target);
     } else if (!strncmp(command, "focus-monitor ", 14)) {
-        Output *target;
-        wl_list_for_each(target, &outputs, link) {
-            if (!strcmp(target->name, command + 14)) {
-                if (current_client(target)) focus_client(current_client(target));
-                break;
+        Output *target = output_target(output, command + 14);
+        if (target) {
+            Client *target_client = current_client(target);
+            if (target_client) focus_client(target_client);
+            else {
+                int width, height, x, y;
+                if (output_geometry(target, &width, &height, &x, &y)) wlr_cursor_warp(cursor, NULL, x + width / 2.0, y + height / 2.0);
             }
         }
     } else spawn_command(command);

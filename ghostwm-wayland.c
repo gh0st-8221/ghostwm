@@ -471,8 +471,8 @@ static void arrange(Output *output) {
             if (client->width < 100 || client->height < 80) {
                 client->width = clamp_int(default_width, 100, width - 40);
                 client->height = clamp_int(default_height, 80, height - 40);
-                client->x = (width - client->width) / 2;
-                client->y = (height - client->height) / 2;
+                client->x = area_x + (area_width - client->width) / 2;
+                client->y = area_y + (area_height - client->height) / 2;
             }
             client->x = clamp_int(client->x, area_x, area_x + area_width - 80);
             client->y = clamp_int(client->y, area_y, area_y + area_height - 60);
@@ -653,8 +653,8 @@ static void move_to_output(Client *client, Output *target) {
     client->workspace = target->workspace;
     int width, height, ox, oy;
     if (output_geometry(target, &width, &height, &ox, &oy)) {
-        client->x = (width - client->width) / 2;
-        client->y = (height - client->height) / 2;
+        client->x = target->work_x + (target->work_width - client->width) / 2;
+        client->y = target->work_y + (target->work_height - client->height) / 2;
     }
     arrange(old);
     arrange(target);
@@ -867,8 +867,8 @@ static void move_direction(int direction) {
         else y += 50;
         int window_width = moving_client ? moving_client->width : moving_xclient->width;
         int window_height = moving_client ? moving_client->height : moving_xclient->height;
-        x = clamp_int(x, 0, width - window_width - border_width * 2);
-        y = clamp_int(y, 0, height - window_height - border_width * 2);
+        x = clamp_int(x, output->work_x, output->work_x + (output->work_width > 0 ? output->work_width : width) - window_width - border_width * 2);
+        y = clamp_int(y, output->work_y, output->work_y + (output->work_height > 0 ? output->work_height : height) - window_height - border_width * 2);
         if (moving_client) place_client(moving_client, x, y, window_width, window_height);
         else place_xclient(moving_xclient, x, y, window_width, window_height);
         arrange(output);
@@ -1392,8 +1392,8 @@ static void update_drag(void) {
     int h = drag_origin_height;
     if (drag_mode == 1) {
         drag_client->floating = 1;
-        x = clamp_int(x + dx, 0, width - 80);
-        y = clamp_int(y + dy, 0, height - 60);
+        x = clamp_int(x + dx, drag_client->output->work_x, drag_client->output->work_x + (drag_client->output->work_width > 0 ? drag_client->output->work_width : width) - 80);
+        y = clamp_int(y + dy, drag_client->output->work_y, drag_client->output->work_y + (drag_client->output->work_height > 0 ? drag_client->output->work_height : height) - 60);
     } else {
         drag_client->floating = 1;
         w = clamp_int(w + dx, 100, width - x);

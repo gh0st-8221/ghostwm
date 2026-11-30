@@ -6,6 +6,8 @@
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_cursor.h>
 #include <wlr/types/wlr_data_device.h>
+#include <wlr/types/wlr_data_control_v1.h>
+#include <wlr/types/wlr_primary_selection_v1.h>
 #include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_output_layout.h>
 #include <wlr/types/wlr_output_management_v1.h>
@@ -3003,10 +3005,12 @@ int main(void) {
     if (!renderer || !wlr_renderer_init_wl_display(renderer, display)) return 1;
     allocator = wlr_allocator_autocreate(backend, renderer);
     if (!allocator) return 1;
+    compositor = wlr_compositor_create(display, 5, renderer);
+    if (!compositor) return 1;
+    wlr_data_device_manager_create(display);
+    wlr_primary_selection_v1_device_manager_create(display);
+    wlr_data_control_manager_v1_create(display);
     output_layout = wlr_output_layout_create(display);
-    output_manager = wlr_output_manager_v1_create(display);
-    power_manager = wlr_output_power_manager_v1_create(display);
-    wlr_xdg_output_manager_v1_create(display, output_layout);
     scene = wlr_scene_create();
     if (!output_layout || !scene) return 1;
     background_tree = wlr_scene_tree_create(&scene->tree);
@@ -3017,15 +3021,17 @@ int main(void) {
     layer_groups[3] = wlr_scene_tree_create(&scene->tree);
     if (!background_tree || !layer_groups[0] || !layer_groups[1] || !windows_tree || !layer_groups[2] || !layer_groups[3]) return 1;
     wlr_scene_attach_output_layout(scene, output_layout);
+    xdg_shell = wlr_xdg_shell_create(display, 3);
     layer_shell = wlr_layer_shell_v1_create(display, 4);
-    if (!layer_shell) return 1;
+    decoration_manager = wlr_xdg_decoration_manager_v1_create(display);
+    output_manager = wlr_output_manager_v1_create(display);
+    power_manager = wlr_output_power_manager_v1_create(display);
+    if (!xdg_shell || !layer_shell || !decoration_manager || !output_manager) return 1;
+    wlr_xdg_output_manager_v1_create(display, output_layout);
     new_layer_surface.notify = handle_new_layer_surface;
     wl_signal_add(&layer_shell->events.new_surface, &new_layer_surface);
-    compositor = wlr_compositor_create(display, 5, renderer);
-    wlr_data_device_manager_create(display);
-    xdg_shell = wlr_xdg_shell_create(display, 3);
-    decoration_manager = wlr_xdg_decoration_manager_v1_create(display);
-    if (!xdg_shell || !decoration_manager) return 1;
+    new_decoration.notify = handle_new_decoration;
+    wl_signal_add(&decoration_manager->events.new_toplevel_decoration, &new_decoration);
     seat = wlr_seat_create(display, "seat0");
     idle_inhibit_manager = wlr_idle_inhibit_v1_create(display);
     idle_notifier = wlr_idle_notifier_v1_create(display);

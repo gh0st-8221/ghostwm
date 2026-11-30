@@ -461,7 +461,9 @@ static void focus_client(Client *client) {
     wlr_scene_node_raise_to_top(&client->tree->node);
     update_client_decorations(client);
     wlr_xdg_toplevel_set_activated(client->xdg, true);
-    wlr_seat_keyboard_notify_enter(seat, client->xdg->base->surface, NULL, 0, NULL);
+    struct wlr_keyboard *keyboard = wlr_seat_get_keyboard(seat);
+    if (keyboard) wlr_seat_keyboard_notify_enter(seat, client->xdg->base->surface, keyboard->keycodes, keyboard->num_keycodes, &keyboard->modifiers);
+    else wlr_seat_keyboard_notify_enter(seat, client->xdg->base->surface, NULL, 0, NULL);
 }
 
 static Client *current_client(Output *output) {
@@ -1006,7 +1008,7 @@ static void execute_command(const char *command) {
     Output *output = focused ? focused->output : focused_xclient && focused_xclient->output ? focused_xclient->output : first_output();
     Client *client = current_client(output);
     if (!strcmp(command, "fullscreen")) {
-        if (focused_xclient) handle_xwayland_request_fullscreen(&focused_xclient->request_fullscreen, NULL);
+        if (focused_xclient) set_xclient_fullscreen(focused_xclient, !focused_xclient->fullscreen);
         else toggle_fullscreen(client);
     } else if (!strcmp(command, "minimize")) {
         if (focused_xclient) {
@@ -1017,7 +1019,12 @@ static void execute_command(const char *command) {
         } else toggle_minimize(client);
     }
     else if (!strcmp(command, "toggle-tiling")) toggle_tiling(output);
-    else if (!strcmp(command, "toggle-floating")) toggle_floating(client);
+    else if (!strcmp(command, "toggle-floating")) {
+        if (focused_xclient) {
+            focused_xclient->floating = !focused_xclient->floating;
+            arrange(focused_xclient->output);
+        } else toggle_floating(client);
+    }
     else if (!strcmp(command, "close-window")) {
         if (focused_xclient) wlr_xwayland_surface_close(focused_xclient->surface);
         else if (client) wlr_xdg_toplevel_send_close(client->xdg);
@@ -1463,6 +1470,7 @@ static void handle_new_toplevel(struct wl_listener *listener, void *data) {
 static void focus_xclient(XClient *client) {
     if (focused) {
         wlr_xdg_toplevel_set_activated(focused->xdg, false);
+        update_client_decorations(focused);
         focused = NULL;
     }
     Output *previous_output = focused_xclient ? focused_xclient->output : NULL;
@@ -1551,10 +1559,9 @@ static void handle_xwayland_request_configure(struct wl_listener *listener, void
     update_xclient_decorations(client);
 }
 
-static void handle_xwayland_request_fullscreen(struct wl_listener *listener, void *data) {
-    (void)data;
-    XClient *client = wl_container_of(listener, client, request_fullscreen);
-    client->fullscreen = !client->fullscreen;
+static void set_xclient_fullscreen(XClient *client, int fullscreen) {
+    if (!client || client->fullscreen == fullscreen) return;
+    client->fullscreen = fullscreen;
     if (client->fullscreen) {
         client->old_x = client->x;
         client->old_y = client->y;

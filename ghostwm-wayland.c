@@ -844,6 +844,7 @@ static void move_direction(int direction) {
             arrange(output);
             arrange(next);
             focus_xclient(moving);
+            warp_xclient(moving);
         }
         return;
     }
@@ -948,8 +949,23 @@ static Output *output_target(Output *from, const char *argument) {
 
 static void menu_activate(size_t index) {
     if (index >= menu_item_count) return;
-    if (menu_items[index].xwayland) focus_xclient(menu_items[index].client);
-    else focus_client(menu_items[index].client);
+    if (menu_items[index].xwayland) {
+        XClient *wanted = menu_items[index].client;
+        XClient *candidate;
+        wl_list_for_each(candidate, &xclients, link) if (candidate == wanted) {
+            focus_xclient(candidate);
+            warp_xclient(candidate);
+            return;
+        }
+    } else {
+        Client *wanted = menu_items[index].client;
+        Client *candidate;
+        wl_list_for_each(candidate, &clients, link) if (candidate == wanted) {
+            focus_client(candidate);
+            warp_client(candidate);
+            return;
+        }
+    }
 }
 
 static int handle_menu_output(int fd, uint32_t mask, void *data) {
@@ -1143,6 +1159,7 @@ static void execute_command(const char *command) {
                 arrange(output);
                 arrange(target);
                 focus_xclient(moving);
+                warp_xclient(moving);
             }
         } else if (target) move_to_output(client, target);
     } else if (!strncmp(command, "focus-monitor ", 14)) {
@@ -1661,8 +1678,10 @@ static void focus_xclient(XClient *client) {
     focused_xclient = client;
     if (!client) {
         Client *fallback = previous_output ? current_client(previous_output) : first_output() ? current_client(first_output()) : NULL;
-        if (fallback) focus_client(fallback);
-        else wlr_seat_keyboard_notify_clear_focus(seat);
+        if (fallback) {
+            focus_client(fallback);
+            warp_client(fallback);
+        } else wlr_seat_keyboard_notify_clear_focus(seat);
         return;
     }
     if (client->workspace != client->output->workspace) {
@@ -2011,6 +2030,12 @@ static void handle_sigusr1(int signal_number, void *data) {
 
 static void reload_config(void) {
     load_config();
+    Output *configured_output;
+    wl_list_for_each(configured_output, &outputs, link) if (configured_output->workspace >= workspace_count) configured_output->workspace = workspace_count - 1;
+    Client *configured_client;
+    wl_list_for_each(configured_client, &clients, link) if (configured_client->workspace >= workspace_count) configured_client->workspace = workspace_count - 1;
+    XClient *configured_xclient;
+    wl_list_for_each(configured_xclient, &xclients, link) if (configured_xclient->workspace >= workspace_count) configured_xclient->workspace = workspace_count - 1;
     if (idle_timer) wl_event_source_timer_update(idle_timer, sleep_timeout > 0 ? sleep_timeout * 1000 : -1);
     if (setup_command[0]) spawn_command(setup_command);
     reorder_outputs();

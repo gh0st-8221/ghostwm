@@ -62,12 +62,15 @@ struct Client {
     struct wl_listener request_move;
     struct wl_listener request_resize;
     struct wl_listener request_minimize;
+    struct wl_listener request_maximize;
     struct wl_listener commit;
     Output *output;
     int workspace;
     int floating;
     int fullscreen;
     int minimized;
+    int maximized;
+    int old_floating;
     int old_x;
     int old_y;
     int old_width;
@@ -97,6 +100,8 @@ struct XClient {
     int old_height;
     int fullscreen;
     int minimized;
+    int maximized;
+    int old_floating;
     int workspace;
     int floating;
     uint64_t focus_order;
@@ -110,6 +115,7 @@ struct XClient {
     struct wl_listener request_activate;
     struct wl_listener request_close;
     struct wl_listener request_minimize;
+    struct wl_listener request_maximize;
     struct wl_listener set_title;
     struct wl_listener set_class;
     struct wl_listener set_geometry;
@@ -487,6 +493,7 @@ static void arrange(Output *output) {
     wl_list_for_each(client, &clients, link) {
         if (client->output != output || !client_visible(client)) continue;
         if (client->fullscreen) place_client(client, 0, 0, width, height);
+        else if (client->maximized) place_client(client, area_x, area_y, area_width, area_height);
         else if (client->floating || !output->tiling) {
             if (client->width < 100 || client->height < 80) {
                 client->width = clamp_int(default_width, 100, width - 40);
@@ -504,6 +511,7 @@ static void arrange(Output *output) {
     wl_list_for_each(xclient, &xclients, link) {
         if (xclient->output != output || !xclient_visible(xclient)) continue;
         if (xclient->fullscreen) place_xclient(xclient, 0, 0, width, height);
+        else if (xclient->maximized) place_xclient(xclient, area_x, area_y, area_width, area_height);
         else if (xclient->floating || !output->tiling) {
             int local_x = xclient->x - ox;
             int local_y = xclient->y - oy;
@@ -605,6 +613,48 @@ static void toggle_minimize(Client *client) {
         warp_client(client);
     }
     update_client_decorations(client);
+}
+
+static void set_client_maximized(Client *client, int maximized) {
+    if (!client || client->maximized == maximized || client->fullscreen) return;
+    if (maximized) {
+        client->old_x = client->x;
+        client->old_y = client->y;
+        client->old_width = client->width;
+        client->old_height = client->height;
+        client->old_floating = client->floating;
+        client->floating = 1;
+    } else {
+        client->x = client->old_x;
+        client->y = client->old_y;
+        client->width = client->old_width;
+        client->height = client->old_height;
+        client->floating = client->old_floating;
+    }
+    client->maximized = maximized;
+    wlr_xdg_toplevel_set_maximized(client->xdg, maximized);
+    arrange(client->output);
+}
+
+static void set_xclient_maximized(XClient *client, int maximized) {
+    if (!client || client->maximized == maximized || client->fullscreen) return;
+    if (maximized) {
+        client->old_x = client->x;
+        client->old_y = client->y;
+        client->old_width = client->width;
+        client->old_height = client->height;
+        client->old_floating = client->floating;
+        client->floating = 1;
+    } else {
+        client->x = client->old_x;
+        client->y = client->old_y;
+        client->width = client->old_width;
+        client->height = client->old_height;
+        client->floating = client->old_floating;
+    }
+    client->maximized = maximized;
+    wlr_xwayland_surface_set_maximized(client->surface, maximized, maximized);
+    arrange(client->output);
 }
 
 static void set_client_fullscreen(Client *client, int fullscreen) {
@@ -1833,6 +1883,7 @@ static void handle_toplevel_destroy(struct wl_listener *listener, void *data) {
     wl_list_remove(&client->request_move.link);
     wl_list_remove(&client->request_resize.link);
     wl_list_remove(&client->request_minimize.link);
+    wl_list_remove(&client->request_maximize.link);
     wl_list_remove(&client->commit.link);
     if (client->decoration_tree) wlr_scene_node_destroy(&client->decoration_tree->node);
     wl_list_remove(&client->link);
@@ -1865,6 +1916,12 @@ static void handle_toplevel_request_resize(struct wl_listener *listener, void *d
     struct wlr_xdg_toplevel_resize_event *event = data;
     if (!wlr_seat_client_validate_event_serial(event->seat, event->serial)) return;
     begin_client_drag(client, 2, event->edges, BTN_LEFT);
+}
+
+static void handle_toplevel_request_maximize(struct wl_listener *listener, void *data) {
+    (void)data;
+    Client *client = wl_container_of(listener, client, request_maximize);
+    set_client_maximized(client, client->xdg->requested.maximized);
 }
 
 static void handle_toplevel_request_minimize(struct wl_listener *listener, void *data) {
@@ -1935,6 +1992,7 @@ static void handle_new_toplevel(struct wl_listener *listener, void *data) {
     client->request_move.notify = handle_toplevel_request_move;
     client->request_resize.notify = handle_toplevel_request_resize;
     client->request_minimize.notify = handle_toplevel_request_minimize;
+    client->request_maximize.notify = handle_toplevel_request_maximize;
     client->commit.notify = handle_toplevel_commit;
     wl_signal_add(&toplevel->base->surface->events.map, &client->map);
     wl_signal_add(&toplevel->base->surface->events.unmap, &client->unmap);
@@ -1943,6 +2001,7 @@ static void handle_new_toplevel(struct wl_listener *listener, void *data) {
     wl_signal_add(&toplevel->events.request_move, &client->request_move);
     wl_signal_add(&toplevel->events.request_resize, &client->request_resize);
     wl_signal_add(&toplevel->events.request_minimize, &client->request_minimize);
+    wl_signal_add(&toplevel->events.request_maximize, &client->request_maximize);
     wl_signal_add(&toplevel->base->surface->events.commit, &client->commit);
     wl_list_insert(&clients, &client->link);
 }
@@ -2110,6 +2169,12 @@ static void set_xclient_fullscreen(XClient *client, int fullscreen) {
     if (client->tree) wlr_scene_node_set_position(&client->tree->node, client->x, client->y);
 }
 
+static void handle_xwayland_request_maximize(struct wl_listener *listener, void *data) {
+    (void)data;
+    XClient *client = wl_container_of(listener, client, request_maximize);
+    set_xclient_maximized(client, client->surface->maximized_vert || client->surface->maximized_horz);
+}
+
 static void handle_xwayland_request_minimize(struct wl_listener *listener, void *data) {
     XClient *client = wl_container_of(listener, client, request_minimize);
     struct wlr_xwayland_minimize_event *event = data;
@@ -2160,6 +2225,7 @@ static void handle_xwayland_destroy(struct wl_listener *listener, void *data) {
     wl_list_remove(&client->request_close.link);
     wl_list_remove(&client->request_fullscreen.link);
     wl_list_remove(&client->request_minimize.link);
+    wl_list_remove(&client->request_maximize.link);
     wl_list_remove(&client->set_title.link);
     wl_list_remove(&client->link);
     Output *output = client->output;
@@ -2189,6 +2255,7 @@ static void handle_new_xwayland_surface(struct wl_listener *listener, void *data
     client->request_close.notify = handle_xwayland_request_close;
     client->request_fullscreen.notify = handle_xwayland_request_fullscreen;
     client->request_minimize.notify = handle_xwayland_request_minimize;
+    client->request_maximize.notify = handle_xwayland_request_maximize;
     client->set_title.notify = handle_xwayland_title;
     wl_signal_add(&surface->events.map, &client->map);
     wl_signal_add(&surface->events.unmap, &client->unmap);
@@ -2200,6 +2267,7 @@ static void handle_new_xwayland_surface(struct wl_listener *listener, void *data
     wl_signal_add(&surface->events.request_close, &client->request_close);
     wl_signal_add(&surface->events.request_fullscreen, &client->request_fullscreen);
     wl_signal_add(&surface->events.request_minimize, &client->request_minimize);
+    wl_signal_add(&surface->events.request_maximize, &client->request_maximize);
     wl_signal_add(&surface->events.set_title, &client->set_title);
     wl_list_insert(&xclients, &client->link);
 }

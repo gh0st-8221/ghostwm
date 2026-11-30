@@ -118,7 +118,6 @@ struct Output {
     struct wlr_output *wlr;
     struct wl_listener frame;
     struct wl_listener request_state;
-    struct wl_listener commit;
     struct wl_listener destroy;
     struct wlr_scene_rect *background;
     int workspace;
@@ -1540,16 +1539,10 @@ static void handle_output_frame(struct wl_listener *listener, void *data) {
     if (scene_output) wlr_scene_output_send_frame_done(scene_output, &now);
 }
 
-static void handle_output_commit(struct wl_listener *listener, void *data) {
-    (void)data;
-    Output *output = wl_container_of(listener, output, commit);
-    arrange(output);
-}
-
 static void handle_output_request_state(struct wl_listener *listener, void *data) {
     Output *output = wl_container_of(listener, output, request_state);
     struct wlr_output_event_request_state *event = data;
-    wlr_output_commit_state(output->wlr, event->state);
+    if (wlr_output_commit_state(output->wlr, event->state)) arrange(output);
 }
 
 static void handle_output_destroy(struct wl_listener *listener, void *data) {
@@ -1558,7 +1551,6 @@ static void handle_output_destroy(struct wl_listener *listener, void *data) {
     wlr_output_layout_remove(output_layout, output->wlr);
     wl_list_remove(&output->frame.link);
     wl_list_remove(&output->request_state.link);
-    wl_list_remove(&output->commit.link);
     wl_list_remove(&output->destroy.link);
     wl_list_remove(&output->link);
     if (focused && focused->output == output) focus_client(NULL);
@@ -1625,11 +1617,9 @@ static void handle_new_output(struct wl_listener *listener, void *data) {
     }
     output->frame.notify = handle_output_frame;
     output->request_state.notify = handle_output_request_state;
-    output->commit.notify = handle_output_commit;
     output->destroy.notify = handle_output_destroy;
     wl_signal_add(&wlr->events.frame, &output->frame);
     wl_signal_add(&wlr->events.request_state, &output->request_state);
-    wl_signal_add(&wlr->events.commit, &output->commit);
     wl_signal_add(&wlr->events.destroy, &output->destroy);
     wlr_cursor_attach_output_layout(cursor, output_layout);
     if (cursor_manager) wlr_cursor_set_xcursor(cursor, cursor_manager, "left_ptr");

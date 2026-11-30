@@ -114,6 +114,7 @@ struct LayerSurface {
     Output *output;
     int layer_index;
     struct wl_listener commit;
+    struct wl_listener new_popup;
     struct wl_listener destroy;
 };
 
@@ -1416,7 +1417,20 @@ static void notify_pointer_focus(uint32_t time_msec) {
         if (client) focus_client(client);
         else {
             XClient *xclient;
-            wl_list_for_each(xclient, &xclients, link) if (xclient->surface->surface == root) focus_xclient(xclient);
+            int found = 0;
+            wl_list_for_each(xclient, &xclients, link) if (xclient->surface->surface == root) {
+                focus_xclient(xclient);
+                found = 1;
+            }
+            if (!found) {
+                LayerSurface *layer;
+                wl_list_for_each(layer, &layer_surfaces, link) if (layer->surface->surface == root && layer->surface->current.keyboard_interactive != ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE) {
+                    focus_client(NULL);
+                    struct wlr_keyboard *keyboard = wlr_seat_get_keyboard(seat);
+                    if (keyboard) wlr_seat_keyboard_notify_enter(seat, root, keyboard->keycodes, keyboard->num_keycodes, &keyboard->modifiers);
+                    else wlr_seat_keyboard_notify_enter(seat, root, NULL, 0, NULL);
+                }
+            }
         }
     } else if (!surface && pointer_surface) {
         pointer_surface = NULL;
@@ -2090,10 +2104,17 @@ static void handle_layer_commit(struct wl_listener *listener, void *data) {
     arrange(layer->output);
 }
 
+static void handle_layer_new_popup(struct wl_listener *listener, void *data) {
+    LayerSurface *layer = wl_container_of(listener, layer, new_popup);
+    struct wlr_xdg_popup *popup = data;
+    wlr_scene_xdg_surface_create(layer->scene->tree, popup->base);
+}
+
 static void handle_layer_destroy(struct wl_listener *listener, void *data) {
     (void)data;
     LayerSurface *layer = wl_container_of(listener, layer, destroy);
     wl_list_remove(&layer->commit.link);
+    wl_list_remove(&layer->new_popup.link);
     wl_list_remove(&layer->destroy.link);
     wl_list_remove(&layer->link);
     free(layer);
@@ -2126,8 +2147,10 @@ static void handle_new_layer_surface(struct wl_listener *listener, void *data) {
         return;
     }
     layer->commit.notify = handle_layer_commit;
+    layer->new_popup.notify = handle_layer_new_popup;
     layer->destroy.notify = handle_layer_destroy;
     wl_signal_add(&surface->surface->events.commit, &layer->commit);
+    wl_signal_add(&surface->events.new_popup, &layer->new_popup);
     wl_signal_add(&surface->events.destroy, &layer->destroy);
     wl_list_insert(&layer_surfaces, &layer->link);
     configure_layer_surfaces(output);

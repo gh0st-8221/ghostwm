@@ -528,6 +528,7 @@ static void move_direction(int direction) {
 }
 
 static Output *output_target(Output *from, const char *argument) {
+    if (!from) return NULL;
     Output *list[MAX_OUTPUTS];
     size_t count = 0;
     Output *output;
@@ -580,14 +581,24 @@ static Output *output_target(Output *from, const char *argument) {
 }
 
 static void execute_command(const char *command) {
-    Output *output = focused ? focused->output : first_output();
+    Output *output = focused ? focused->output : focused_xclient && focused_xclient->output ? focused_xclient->output : first_output();
     Client *client = current_client(output);
-    if (!strcmp(command, "fullscreen")) toggle_fullscreen(client);
-    else if (!strcmp(command, "minimize")) toggle_minimize(client);
+    if (!strcmp(command, "fullscreen")) {
+        if (focused_xclient) {
+            focused_xclient->surface->fullscreen = !focused_xclient->surface->fullscreen;
+            wlr_xwayland_surface_set_fullscreen(focused_xclient->surface, focused_xclient->surface->fullscreen);
+        } else toggle_fullscreen(client);
+    } else if (!strcmp(command, "minimize")) {
+        if (focused_xclient) {
+            focused_xclient->surface->minimized = !focused_xclient->surface->minimized;
+            wlr_xwayland_surface_set_minimized(focused_xclient->surface, focused_xclient->surface->minimized);
+        } else toggle_minimize(client);
+    }
     else if (!strcmp(command, "toggle-tiling")) toggle_tiling(output);
     else if (!strcmp(command, "toggle-floating")) toggle_floating(client);
     else if (!strcmp(command, "close-window")) {
-        if (client) wlr_xdg_toplevel_send_close(client->xdg);
+        if (focused_xclient) wlr_xwayland_surface_close(focused_xclient->surface);
+        else if (client) wlr_xdg_toplevel_send_close(client->xdg);
     } else if (!strcmp(command, "alt-tab")) {
         spawn_command("rofi -show window");
     } else if (!strcmp(command, "focus-left")) focus_direction(0);
@@ -846,7 +857,6 @@ static void handle_new_output(struct wl_listener *listener, void *data) {
         int width, height, x, y;
         if (output_geometry(output, &width, &height, &x, &y)) wlr_cursor_warp(cursor, NULL, x + width / 2.0, y + height / 2.0);
     }
-    output->tree = wlr_scene_tree_create(&scene->tree);
     output->frame.notify = handle_output_frame;
     output->request_state.notify = handle_output_request_state;
     output->destroy.notify = handle_output_destroy;

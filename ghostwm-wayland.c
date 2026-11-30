@@ -2026,6 +2026,7 @@ static void handle_output_request_state(struct wl_listener *listener, void *data
     if (wlr_output_commit_state(output->wlr, event->state)) {
         configure_layer_surfaces(output);
         arrange(output);
+        update_lock_backgrounds();
     }
 }
 
@@ -2075,6 +2076,21 @@ static void handle_output_destroy(struct wl_listener *listener, void *data) {
         } else {
             if (xclient->tree) wlr_scene_node_set_enabled(&xclient->tree->node, false);
             if (xclient->decoration_tree) wlr_scene_node_set_enabled(&xclient->decoration_tree->node, false);
+        }
+    }
+    LockSurface *lock_surface;
+    wl_list_for_each(lock_surface, &lock_surfaces, link) {
+        if (lock_surface->output != output) continue;
+        if (fallback) {
+            lock_surface->output = fallback;
+            lock_surface->surface->output = fallback->wlr;
+            int width, height, x, y;
+            if (output_geometry(fallback, &width, &height, &x, &y)) {
+                wlr_session_lock_surface_v1_configure(lock_surface->surface, width, height);
+                wlr_scene_node_set_position(&lock_surface->tree->node, x, y);
+            }
+        } else if (lock_surface->tree) {
+            wlr_scene_node_set_enabled(&lock_surface->tree->node, false);
         }
     }
     LayerSurface *layer, *layer_tmp;
@@ -2162,6 +2178,7 @@ static void handle_new_output(struct wl_listener *listener, void *data) {
     configure_layer_surfaces(output);
     arrange(output);
     publish_output_configuration();
+    update_lock_backgrounds();
 }
 
 static void handle_toplevel_map(struct wl_listener *listener, void *data) {
@@ -2736,6 +2753,7 @@ static void reorder_outputs(void) {
         x += widths[i];
     }
     wlr_cursor_attach_output_layout(cursor, output_layout);
+    update_lock_backgrounds();
     for (size_t i = 0; i < count; i++) {
         configure_layer_surfaces(ordered[i]);
         arrange(ordered[i]);
@@ -2850,7 +2868,13 @@ static void handle_lock_surface_destroy(struct wl_listener *listener, void *data
     wl_list_remove(&surface->link);
     if (surface->tree) wlr_scene_node_destroy(&surface->tree->node);
     free(surface);
-}
+    if (locked && !wl_list_empty(&lock_surfaces)) {
+        LockSurface *next;
+        wl_list_for_each(next, &lock_surfaces, link) {
+            focus_lock_surface(next);
+            break;
+        }
+    }
 
 static void handle_lock_new_surface(struct wl_listener *listener, void *data) {
     (void)listener;

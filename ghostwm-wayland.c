@@ -37,6 +37,7 @@
 typedef struct Client Client;
 typedef struct Output Output;
 typedef struct Keyboard Keyboard;
+typedef struct XClient XClient;
 
 struct Client {
     struct wl_list link;
@@ -58,6 +59,16 @@ struct Client {
     int width;
     int height;
     uint64_t focus_order;
+};
+
+struct XClient {
+    struct wl_list link;
+    struct wlr_xwayland_surface *surface;
+    struct wlr_scene_tree *tree;
+    Output *output;
+    struct wl_listener map;
+    struct wl_listener unmap;
+    struct wl_listener destroy;
 };
 
 struct Keyboard {
@@ -100,6 +111,7 @@ static struct wlr_xwayland *xwayland;
 static struct wl_listener new_output;
 static struct wl_listener new_input;
 static struct wl_listener new_xdg_toplevel;
+static struct wl_listener new_xwayland_surface;
 static struct wl_listener cursor_motion;
 static struct wl_listener cursor_motion_absolute;
 static struct wl_listener cursor_button;
@@ -108,7 +120,9 @@ static struct wl_listener cursor_frame;
 static struct wl_list outputs;
 static struct wl_list clients;
 static struct wl_list keyboards;
+static struct wl_list xclients;
 static Client *focused;
+static XClient *focused_xclient;
 static uint64_t focus_counter;
 static int workspace_count = 4;
 static int border_width = 1;
@@ -638,6 +652,10 @@ static void handle_cursor_button(struct wl_listener *listener, void *data) {
         struct wlr_scene_surface *surface_node = node ? wlr_scene_surface_from_node(node) : NULL;
         Client *client = surface_node ? client_from_surface(surface_node->surface) : NULL;
         if (client) focus_client(client);
+        else if (surface_node) {
+            XClient *xclient;
+            wl_list_for_each(xclient, &xclients, link) if (xclient->surface->surface == surface_node->surface) focus_xclient(xclient);
+        }
         wlr_seat_pointer_notify_button(seat, event->time_msec, event->button, event->state);
     } else {
         wlr_seat_pointer_notify_button(seat, event->time_msec, event->button, event->state);
@@ -788,10 +806,76 @@ static void handle_new_toplevel(struct wl_listener *listener, void *data) {
     wlr_xdg_toplevel_set_size(toplevel, client->width, client->height);
 }
 
+static void focus_xclient(XClient *client) {
+    if (focused) {
+        wlr_xdg_toplevel_set_activated(focused->xdg, false);
+        focused = NULL;
+    }
+    if (focused_xclient && focused_xclient != client) wlr_xwayland_surface_activate(focused_xclient->surface, false);
+    focused_xclient = client;
+    if (!client) {
+        wlr_seat_keyboard_notify_clear_focus(seat);
+        return;
+    }
+    wlr_scene_node_raise_to_top(&client->tree->node);
+    wlr_xwayland_surface_activate(client->surface, true);
+    wlr_seat_keyboard_notify_enter(seat, client->surface->surface, NULL, 0, NULL);
+}
+
+static void handle_xwayland_map(struct wl_listener *listener, void *data) {
+    (void)data;
+    XClient *client = wl_container_of(listener, client, map);
+    if (!client->surface->surface) return;
+    client->tree = wlr_scene_subsurface_tree_create(&scene->tree, client->surface->surface);
+    if (!client->tree) return;
+    client->output = output_at(client->surface->x, client->surface->y);
+    wlr_scene_node_set_position(&client->tree->node, client->surface->x, client->surface->y);
+    wlr_scene_node_set_enabled(&client->tree->node, true);
+    focus_xclient(client);
+}
+
+static void handle_xwayland_unmap(struct wl_listener *listener, void *data) {
+    (void)data;
+    XClient *client = wl_container_of(listener, client, unmap);
+    if (focused_xclient == client) focus_xclient(NULL);
+    if (client->tree) {
+        wlr_scene_node_destroy(&client->tree->node);
+        client->tree = NULL;
+    }
+}
+
+static void handle_xwayland_destroy(struct wl_listener *listener, void *data) {
+    (void)data;
+    XClient *client = wl_container_of(listener, client, destroy);
+    if (focused_xclient == client) focus_xclient(NULL);
+    if (client->tree) wlr_scene_node_destroy(&client->tree->node);
+    wl_list_remove(&client->map.link);
+    wl_list_remove(&client->unmap.link);
+    wl_list_remove(&client->destroy.link);
+    wl_list_remove(&client->link);
+    free(client);
+}
+
+static void handle_new_xwayland_surface(struct wl_listener *listener, void *data) {
+    (void)listener;
+    struct wlr_xwayland_surface *surface = data;
+    XClient *client = calloc(1, sizeof(*client));
+    if (!client) return;
+    client->surface = surface;
+    client->map.notify = handle_xwayland_map;
+    client->unmap.notify = handle_xwayland_unmap;
+    client->destroy.notify = handle_xwayland_destroy;
+    wl_signal_add(&surface->events.map, &client->map);
+    wl_signal_add(&surface->events.unmap, &client->unmap);
+    wl_signal_add(&surface->events.destroy, &client->destroy);
+    wl_list_insert(&xclients, &client->link);
+}
+
 static void handle_xwayland_ready(struct wl_listener *listener, void *data) {
     (void)listener;
     (void)data;
     wlr_xwayland_set_seat(xwayland, seat);
+    if (xwayland->display_name) setenv("DISPLAY", xwayland->display_name, 1);
 }
 
 static void handle_reload_signal(void) {
@@ -832,6 +916,7 @@ int main(void) {
     wl_list_init(&outputs);
     wl_list_init(&clients);
     wl_list_init(&keyboards);
+    wl_list_init(&xclients);
     load_config();
     display = wl_display_create();
     if (!display) return 1;
@@ -863,6 +948,8 @@ int main(void) {
         static struct wl_listener xwayland_ready;
         xwayland_ready.notify = handle_xwayland_ready;
         wl_signal_add(&xwayland->events.ready, &xwayland_ready);
+        new_xwayland_surface.notify = handle_new_xwayland_surface;
+        wl_signal_add(&xwayland->events.new_surface, &new_xwayland_surface);
     }
     const char *socket = wl_display_add_socket_auto(display);
     if (!socket) return 1;

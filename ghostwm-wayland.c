@@ -2140,8 +2140,14 @@ static void handle_toplevel_unmap(struct wl_listener *listener, void *data) {
     client->mapped = 0;
     if (focused == client) {
         Client *next = current_client(client->output);
-        focus_client(next);
-        warp_client(next);
+        XClient *next_x = current_xclient(client->output);
+        if (next_x && (!next || next_x->focus_order > next->focus_order)) {
+            focus_xclient(next_x);
+            warp_xclient(next_x);
+        } else {
+            focus_client(next);
+            warp_client(next);
+        }
     }
     arrange(client->output);
 }
@@ -2223,8 +2229,14 @@ static void handle_toplevel_request_minimize(struct wl_listener *listener, void 
     arrange(client->output);
     if (was_focused) {
         Client *next = current_client(client->output);
-        focus_client(next);
-        warp_client(next);
+        XClient *next_x = current_xclient(client->output);
+        if (next_x && (!next || next_x->focus_order > next->focus_order)) {
+            focus_xclient(next_x);
+            warp_xclient(next_x);
+        } else {
+            focus_client(next);
+            warp_client(next);
+        }
     }
 }
 
@@ -2491,12 +2503,7 @@ static void handle_xwayland_request_maximize(struct wl_listener *listener, void 
 static void handle_xwayland_request_minimize(struct wl_listener *listener, void *data) {
     XClient *client = wl_container_of(listener, client, request_minimize);
     struct wlr_xwayland_minimize_event *event = data;
-    client->minimized = event->minimize;
-    if (client->foreign) wlr_foreign_toplevel_handle_v1_set_minimized(client->foreign, client->minimized);
-    if (client->tree) wlr_scene_node_set_enabled(&client->tree->node, !client->minimized);
-    update_xclient_decorations(client);
-    wlr_xwayland_surface_set_minimized(client->surface, client->minimized);
-    if (client->minimized && focused_xclient == client) focus_xclient(NULL);
+    set_xclient_minimized(client, event->minimize);
 }
 
 static void handle_xwayland_title(struct wl_listener *listener, void *data) {

@@ -2023,7 +2023,11 @@ static void handle_xwayland_map(struct wl_listener *listener, void *data) {
     wlr_scene_node_set_enabled(&client->tree->node, !client->surface->minimized);
     update_xclient_decorations(client);
     arrange(client->output);
-    focus_xclient(client);
+    if (!client->surface->override_redirect || wlr_xwayland_surface_override_redirect_wants_focus(client->surface)) focus_xclient(client);
+    else {
+        wlr_scene_node_raise_to_top(&client->tree->node);
+        update_xclient_decorations(client);
+    }
 }
 
 static void handle_xwayland_request_move(struct wl_listener *listener, void *data) {

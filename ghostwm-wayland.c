@@ -593,18 +593,27 @@ static void handle_new_input(struct wl_listener *listener, void *data) {
     wlr_seat_set_capabilities(seat, capabilities);
 }
 
+static void notify_pointer_focus(uint32_t time_msec) {
+    double sx = 0;
+    double sy = 0;
+    struct wlr_scene_node *node = wlr_scene_node_at(&scene->tree.node, cursor->x, cursor->y, &sx, &sy);
+    struct wlr_scene_surface *surface = node ? wlr_scene_surface_from_node(node) : NULL;
+    if (surface) wlr_seat_pointer_notify_enter(seat, surface->surface, sx, sy);
+    wlr_seat_pointer_notify_motion(seat, time_msec, sx, sy);
+}
+
 static void handle_cursor_motion(struct wl_listener *listener, void *data) {
     (void)listener;
     struct wlr_pointer_motion_event *event = data;
     wlr_cursor_move(cursor, &event->pointer->base, event->delta_x, event->delta_y);
-    wlr_seat_pointer_notify_motion(seat, event->time_msec, cursor->x, cursor->y);
+    notify_pointer_focus(event->time_msec);
 }
 
 static void handle_cursor_motion_absolute(struct wl_listener *listener, void *data) {
     (void)listener;
     struct wlr_pointer_motion_absolute_event *event = data;
     wlr_cursor_warp_absolute(cursor, &event->pointer->base, event->x, event->y);
-    wlr_seat_pointer_notify_motion(seat, event->time_msec, cursor->x, cursor->y);
+    notify_pointer_focus(event->time_msec);
 }
 
 static void handle_cursor_button(struct wl_listener *listener, void *data) {

@@ -679,8 +679,14 @@ static void toggle_minimize(Client *client) {
     arrange(client->output);
     if (client->minimized && was_focused) {
         Client *next = current_client(client->output);
-        focus_client(next);
-        warp_client(next);
+        XClient *next_x = current_xclient(client->output);
+        if (next_x && (!next || next_x->focus_order > next->focus_order)) {
+            focus_xclient(next_x);
+            warp_xclient(next_x);
+        } else {
+            focus_client(next);
+            warp_client(next);
+        }
     } else if (!client->minimized) {
         focus_client(client);
         warp_client(client);
@@ -2163,7 +2169,12 @@ static void handle_toplevel_destroy(struct wl_listener *listener, void *data) {
     destroy_client_foreign(client);
     free(client);
     arrange(output);
-    if (output) focus_client(current_client(output));
+    if (output) {
+        Client *next = current_client(output);
+        XClient *next_x = current_xclient(output);
+        if (next_x && (!next || next_x->focus_order > next->focus_order)) focus_xclient(next_x);
+        else focus_client(next);
+    }
 }
 
 static void handle_toplevel_commit(struct wl_listener *listener, void *data) {
@@ -2305,8 +2316,13 @@ static void focus_xclient(XClient *client) {
     }
     focused_xclient = client;
     if (!client) {
-        Client *fallback = previous_output ? current_client(previous_output) : first_output() ? current_client(first_output()) : NULL;
-        if (fallback) {
+        Output *target_output = previous_output ? previous_output : first_output();
+        Client *fallback = target_output ? current_client(target_output) : NULL;
+        XClient *fallback_x = target_output ? current_xclient(target_output) : NULL;
+        if (fallback_x && (!fallback || fallback_x->focus_order > fallback->focus_order)) {
+            focus_xclient(fallback_x);
+            warp_xclient(fallback_x);
+        } else if (fallback) {
             focus_client(fallback);
             warp_client(fallback);
         } else {

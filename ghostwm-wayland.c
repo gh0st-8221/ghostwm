@@ -69,6 +69,17 @@ struct XClient {
     struct wlr_xwayland_surface *surface;
     struct wlr_scene_tree *tree;
     Output *output;
+    int x;
+    int y;
+    int width;
+    int height;
+    int old_x;
+    int old_y;
+    int old_width;
+    int old_height;
+    int fullscreen;
+    int minimized;
+    uint64_t focus_order;
     struct wl_listener map;
     struct wl_listener unmap;
     struct wl_listener destroy;
@@ -330,7 +341,11 @@ static void arrange(Output *output) {
 }
 
 static void focus_client(Client *client) {
-    if (focused == client) return;
+    if (focused == client && !focused_xclient) return;
+    if (focused_xclient) {
+        wlr_xwayland_surface_activate(focused_xclient->surface, false);
+        focused_xclient = NULL;
+    }
     if (focused) {
         wlr_xdg_toplevel_set_activated(focused->xdg, false);
         update_client_decorations(focused);
@@ -652,14 +667,14 @@ static void execute_command(const char *command) {
     Output *output = focused ? focused->output : focused_xclient && focused_xclient->output ? focused_xclient->output : first_output();
     Client *client = current_client(output);
     if (!strcmp(command, "fullscreen")) {
-        if (focused_xclient) {
-            focused_xclient->surface->fullscreen = !focused_xclient->surface->fullscreen;
-            wlr_xwayland_surface_set_fullscreen(focused_xclient->surface, focused_xclient->surface->fullscreen);
-        } else toggle_fullscreen(client);
+        if (focused_xclient) handle_xwayland_request_fullscreen(&focused_xclient->request_fullscreen, NULL);
+        else toggle_fullscreen(client);
     } else if (!strcmp(command, "minimize")) {
         if (focused_xclient) {
-            focused_xclient->surface->minimized = !focused_xclient->surface->minimized;
-            wlr_xwayland_surface_set_minimized(focused_xclient->surface, focused_xclient->surface->minimized);
+            focused_xclient->minimized = !focused_xclient->minimized;
+            wlr_scene_node_set_enabled(&focused_xclient->tree->node, !focused_xclient->minimized);
+            wlr_xwayland_surface_set_minimized(focused_xclient->surface, focused_xclient->minimized);
+            if (focused_xclient->minimized) focus_xclient(NULL);
         } else toggle_minimize(client);
     }
     else if (!strcmp(command, "toggle-tiling")) toggle_tiling(output);
@@ -1042,9 +1057,17 @@ static void focus_xclient(XClient *client) {
     if (focused_xclient && focused_xclient != client) wlr_xwayland_surface_activate(focused_xclient->surface, false);
     focused_xclient = client;
     if (!client) {
-        wlr_seat_keyboard_notify_clear_focus(seat);
+        Client *fallback = first_output() ? current_client(first_output()) : NULL;
+        if (fallback) focus_client(fallback);
+        else wlr_seat_keyboard_notify_clear_focus(seat);
         return;
     }
+    if (client->minimized) {
+        client->minimized = 0;
+        wlr_xwayland_surface_set_minimized(client->surface, false);
+        wlr_scene_node_set_enabled(&client->tree->node, true);
+    }
+    client->focus_order = ++focus_counter;
     wlr_scene_node_raise_to_top(&client->tree->node);
     wlr_xwayland_surface_activate(client->surface, true);
     wlr_seat_keyboard_notify_enter(seat, client->surface->surface, NULL, 0, NULL);
@@ -1057,9 +1080,72 @@ static void handle_xwayland_map(struct wl_listener *listener, void *data) {
     client->tree = wlr_scene_subsurface_tree_create(&scene->tree, client->surface->surface);
     if (!client->tree) return;
     client->output = output_at(client->surface->x, client->surface->y);
-    wlr_scene_node_set_position(&client->tree->node, client->surface->x, client->surface->y);
-    wlr_scene_node_set_enabled(&client->tree->node, true);
+    client->x = client->surface->x;
+    client->y = client->surface->y;
+    client->width = client->surface->width > 0 ? client->surface->width : default_width;
+    client->height = client->surface->height > 0 ? client->surface->height : default_height;
+    client->old_x = client->x;
+    client->old_y = client->y;
+    client->old_width = client->width;
+    client->old_height = client->height;
+    wlr_scene_node_set_position(&client->tree->node, client->x, client->y);
+    wlr_scene_node_set_enabled(&client->tree->node, !client->surface->minimized);
     focus_xclient(client);
+}
+
+static void handle_xwayland_request_configure(struct wl_listener *listener, void *data) {
+    XClient *client = wl_container_of(listener, client, request_configure);
+    struct wlr_xwayland_surface_configure_event *event = data;
+    if (client->fullscreen || client->minimized) return;
+    if (client->output && !client->output->tiling) {
+        client->x = event->x;
+        client->y = event->y;
+        client->width = clamp_int(event->width, 100, 16000);
+        client->height = clamp_int(event->height, 80, 16000);
+    }
+    wlr_xwayland_surface_configure(client->surface, client->x, client->y, client->width, client->height);
+    if (client->tree) wlr_scene_node_set_position(&client->tree->node, client->x, client->y);
+}
+
+static void handle_xwayland_request_fullscreen(struct wl_listener *listener, void *data) {
+    (void)data;
+    XClient *client = wl_container_of(listener, client, request_fullscreen);
+    client->fullscreen = !client->fullscreen;
+    if (client->fullscreen) {
+        client->old_x = client->x;
+        client->old_y = client->y;
+        client->old_width = client->width;
+        client->old_height = client->height;
+        int width, height, x, y;
+        if (client->output && output_geometry(client->output, &width, &height, &x, &y)) {
+            client->x = x;
+            client->y = y;
+            client->width = width;
+            client->height = height;
+        }
+    } else {
+        client->x = client->old_x;
+        client->y = client->old_y;
+        client->width = client->old_width;
+        client->height = client->old_height;
+    }
+    wlr_xwayland_surface_set_fullscreen(client->surface, client->fullscreen);
+    wlr_xwayland_surface_configure(client->surface, client->x, client->y, client->width, client->height);
+    if (client->tree) wlr_scene_node_set_position(&client->tree->node, client->x, client->y);
+}
+
+static void handle_xwayland_request_minimize(struct wl_listener *listener, void *data) {
+    XClient *client = wl_container_of(listener, client, request_minimize);
+    struct wlr_xwayland_minimize_event *event = data;
+    client->minimized = event->minimize;
+    wlr_scene_node_set_enabled(&client->tree->node, !client->minimized);
+    wlr_xwayland_surface_set_minimized(client->surface, client->minimized);
+    if (client->minimized && focused_xclient == client) focus_xclient(NULL);
+}
+
+static void handle_xwayland_title(struct wl_listener *listener, void *data) {
+    (void)listener;
+    (void)data;
 }
 
 static void handle_xwayland_unmap(struct wl_listener *listener, void *data) {
@@ -1080,6 +1166,10 @@ static void handle_xwayland_destroy(struct wl_listener *listener, void *data) {
     wl_list_remove(&client->map.link);
     wl_list_remove(&client->unmap.link);
     wl_list_remove(&client->destroy.link);
+    wl_list_remove(&client->request_configure.link);
+    wl_list_remove(&client->request_fullscreen.link);
+    wl_list_remove(&client->request_minimize.link);
+    wl_list_remove(&client->set_title.link);
     wl_list_remove(&client->link);
     free(client);
 }
@@ -1093,9 +1183,17 @@ static void handle_new_xwayland_surface(struct wl_listener *listener, void *data
     client->map.notify = handle_xwayland_map;
     client->unmap.notify = handle_xwayland_unmap;
     client->destroy.notify = handle_xwayland_destroy;
+    client->request_configure.notify = handle_xwayland_request_configure;
+    client->request_fullscreen.notify = handle_xwayland_request_fullscreen;
+    client->request_minimize.notify = handle_xwayland_request_minimize;
+    client->set_title.notify = handle_xwayland_title;
     wl_signal_add(&surface->events.map, &client->map);
     wl_signal_add(&surface->events.unmap, &client->unmap);
     wl_signal_add(&surface->events.destroy, &client->destroy);
+    wl_signal_add(&surface->events.request_configure, &client->request_configure);
+    wl_signal_add(&surface->events.request_fullscreen, &client->request_fullscreen);
+    wl_signal_add(&surface->events.request_minimize, &client->request_minimize);
+    wl_signal_add(&surface->events.set_title, &client->set_title);
     wl_list_insert(&xclients, &client->link);
 }
 

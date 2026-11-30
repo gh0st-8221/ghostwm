@@ -24,6 +24,7 @@
 #include <string.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #define MAX_CLIENTS 1024
@@ -77,6 +78,7 @@ static struct wl_display *display;
 static struct wl_event_loop *event_loop;
 static struct wlr_backend *backend;
 static struct wlr_renderer *renderer;
+static struct wlr_compositor *compositor;
 static struct wlr_allocator *allocator;
 static struct wlr_output_layout *output_layout;
 static struct wlr_scene *scene;
@@ -526,7 +528,7 @@ static void execute_command(const char *command) {
 static void handle_key(struct wl_listener *listener, void *data) {
     (void)listener;
     struct wlr_keyboard_key_event *event = data;
-    struct wlr_keyboard *keyboard = wlr_keyboard_from_input_device(event->keyboard);
+    struct wlr_keyboard *keyboard = event->keyboard;
     uint32_t modifiers = wlr_keyboard_get_modifiers(keyboard);
     const xkb_keysym_t *symbols;
     int count = xkb_state_key_get_syms(keyboard->xkb_state, event->keycode + 8, &symbols);
@@ -753,8 +755,9 @@ static void handle_reload_signal(void) {
     reload_requested = 1;
 }
 
-static void handle_sigusr1(int signal_number) {
+static void handle_sigusr1(int signal_number, void *data) {
     (void)signal_number;
+    (void)data;
     handle_reload_signal();
 }
 
@@ -799,7 +802,7 @@ int main(void) {
     scene = wlr_scene_create();
     if (!output_layout || !scene) return 1;
     wlr_scene_attach_output_layout(scene, output_layout);
-    wlr_compositor_create(display, 5, renderer);
+    compositor = wlr_compositor_create(display, 5, renderer);
     wlr_data_device_manager_create(display);
     xdg_shell = wlr_xdg_shell_create(display, 3);
     if (!xdg_shell) return 1;
@@ -811,10 +814,6 @@ int main(void) {
     wl_signal_add(&backend->events.new_output, &new_output);
     wl_signal_add(&backend->events.new_input, &new_input);
     wl_signal_add(&xdg_shell->events.new_toplevel, &new_xdg_toplevel);
-    if (wlr_backend_is_multi(backend)) {
-        struct wlr_backend *head;
-        wl_list_for_each(head, &backend->backends, link) wlr_backend_start(head);
-    }
     xwayland = wlr_xwayland_create(display, compositor, true);
     if (xwayland) {
         static struct wl_listener xwayland_ready;

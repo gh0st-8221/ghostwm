@@ -1702,7 +1702,7 @@ static void handle_output_frame(struct wl_listener *listener, void *data) {
     (void)data;
     Output *output = wl_container_of(listener, output, frame);
     struct wlr_scene_output *scene_output = wlr_scene_get_scene_output(scene, output->wlr);
-    if (scene_output) wlr_scene_output_commit(scene_output);
+    if (scene_output) wlr_scene_output_commit(scene_output, NULL);
     struct timespec now;
     clock_gettime(CLOCK_MONOTONIC, &now);
     if (scene_output) wlr_scene_output_send_frame_done(scene_output, &now);

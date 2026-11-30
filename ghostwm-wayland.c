@@ -1600,39 +1600,55 @@ static void handle_output_request_state(struct wl_listener *listener, void *data
 static void handle_output_destroy(struct wl_listener *listener, void *data) {
     (void)data;
     Output *output = wl_container_of(listener, output, destroy);
+    int lost_focus = (focused && focused->output == output) || (focused_xclient && focused_xclient->output == output);
+    if (focused && focused->output == output) {
+        wlr_xdg_toplevel_set_activated(focused->xdg, false);
+        update_client_decorations(focused);
+        focused = NULL;
+    }
+    if (focused_xclient && focused_xclient->output == output) {
+        wlr_xwayland_surface_activate(focused_xclient->surface, false);
+        update_xclient_decorations(focused_xclient);
+        focused_xclient = NULL;
+    }
+    if (lost_focus) wlr_seat_keyboard_notify_clear_focus(seat);
     wlr_output_layout_remove(output_layout, output->wlr);
     wl_list_remove(&output->frame.link);
     wl_list_remove(&output->request_state.link);
     wl_list_remove(&output->destroy.link);
     wl_list_remove(&output->link);
-    if (focused && focused->output == output) focus_client(NULL);
-    if (focused_xclient && focused_xclient->output == output) focus_xclient(NULL);
-    Client *client, *temporary;
     Output *fallback = first_output();
+    Client *client, *temporary;
     wl_list_for_each_safe(client, temporary, &clients, link) {
-        if (client->output == output) {
-            client->output = fallback;
-            if (fallback) client->workspace = fallback->workspace;
-        }
+        if (client->output != output) continue;
+        client->output = fallback;
+        if (fallback) client->workspace = fallback->workspace;
+        else wlr_scene_node_set_enabled(&client->tree->node, false);
     }
     XClient *xclient, *xtemporary;
-    LayerSurface *layer;
-    wl_list_for_each(layer, &layer_surfaces, link) {
-        if (layer->output == output && fallback) {
+    wl_list_for_each_safe(xclient, xtemporary, &xclients, link) {
+        if (xclient->output != output) continue;
+        xclient->output = fallback;
+        if (fallback) {
+            xclient->workspace = fallback->workspace;
+            int width, height, x, y;
+            if (output_geometry(fallback, &width, &height, &x, &y)) place_xclient(xclient, (fallback->work_width - xclient->width) / 2, (fallback->work_height - xclient->height) / 2, xclient->width, xclient->height);
+        } else {
+            if (xclient->tree) wlr_scene_node_set_enabled(&xclient->tree->node, false);
+            if (xclient->decoration_tree) wlr_scene_node_set_enabled(&xclient->decoration_tree->node, false);
+        }
+    }
+    LayerSurface *layer, *layer_tmp;
+    wl_list_for_each_safe(layer, layer_tmp, &layer_surfaces, link) {
+        if (layer->output != output) continue;
+        if (fallback) {
             int index = layer->layer_index;
             if (index < 0 || index > 3) index = 2;
             layer->output = fallback;
             layer->surface->output = fallback->wlr;
             wlr_scene_node_reparent(&layer->scene->tree->node, fallback->layer_trees[index]);
-        }
-    }
-    wl_list_for_each_safe(xclient, xtemporary, &xclients, link) {
-        if (xclient->output == output) {
-            xclient->output = fallback;
-            if (fallback) {
-                xclient->workspace = fallback->workspace;
-                place_xclient(xclient, 0, 0, xclient->width, xclient->height);
-            }
+        } else {
+            wlr_layer_surface_v1_destroy(layer->surface);
         }
     }
     if (output->background) wlr_scene_node_destroy(&output->background->node);
@@ -1641,6 +1657,17 @@ static void handle_output_destroy(struct wl_listener *listener, void *data) {
     if (fallback) {
         configure_layer_surfaces(fallback);
         arrange(fallback);
+        Client *next = current_client(fallback);
+        XClient *next_x = current_xclient(fallback);
+        if (next_x && (!next || next_x->focus_order > next->focus_order)) {
+            focus_xclient(next_x);
+            warp_xclient(next_x);
+        } else if (next) {
+            focus_client(next);
+            warp_client(next);
+        }
+    } else if (lost_focus) {
+        wlr_seat_keyboard_notify_clear_focus(seat);
     }
     publish_output_configuration();
 }

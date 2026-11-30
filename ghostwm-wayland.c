@@ -83,6 +83,7 @@ struct Output {
     struct wl_list link;
     struct wlr_output *wlr;
     struct wl_listener frame;
+    struct wl_listener request_state;
     struct wl_listener destroy;
     struct wlr_scene_tree *tree;
     int workspace;
@@ -693,6 +694,12 @@ static void handle_output_frame(struct wl_listener *listener, void *data) {
     if (scene_output) wlr_scene_output_send_frame_done(scene_output, &now);
 }
 
+static void handle_output_request_state(struct wl_listener *listener, void *data) {
+    Output *output = wl_container_of(listener, output, request_state);
+    struct wlr_output_event_request_state *event = data;
+    wlr_output_commit_state(output->wlr, event->state);
+}
+
 static void handle_output_destroy(struct wl_listener *listener, void *data) {
     (void)data;
     Output *output = wl_container_of(listener, output, destroy);
@@ -707,6 +714,7 @@ static void handle_output_destroy(struct wl_listener *listener, void *data) {
     }
     if (focused && focused->output == output) focus_client(NULL);
     wl_list_remove(&output->frame.link);
+    wl_list_remove(&output->request_state.link);
     wl_list_remove(&output->destroy.link);
     wl_list_remove(&output->link);
     free(output);
@@ -716,10 +724,14 @@ static void handle_new_output(struct wl_listener *listener, void *data) {
     (void)listener;
     struct wlr_output *wlr = data;
     if (!wlr_output_init_render(wlr, allocator, renderer)) return;
+    struct wlr_output_state state;
+    wlr_output_state_init(&state);
+    wlr_output_state_set_enabled(&state, true);
     struct wlr_output_mode *mode = wlr_output_preferred_mode(wlr);
-    if (mode) wlr_output_set_mode(wlr, mode);
-    wlr_output_enable(wlr, true);
-    if (!wlr_output_commit(wlr)) return;
+    if (mode) wlr_output_state_set_mode(&state, mode);
+    bool committed = wlr_output_commit_state(wlr, &state);
+    wlr_output_state_finish(&state);
+    if (!committed) return;
     Output *output = calloc(1, sizeof(*output));
     if (!output) return;
     output->wlr = wlr;
@@ -730,8 +742,10 @@ static void handle_new_output(struct wl_listener *listener, void *data) {
     wlr_output_layout_add_auto(output_layout, wlr);
     output->tree = wlr_scene_tree_create(&scene->tree);
     output->frame.notify = handle_output_frame;
+    output->request_state.notify = handle_output_request_state;
     output->destroy.notify = handle_output_destroy;
     wl_signal_add(&wlr->events.frame, &output->frame);
+    wl_signal_add(&wlr->events.request_state, &output->request_state);
     wl_signal_add(&wlr->events.destroy, &output->destroy);
     wlr_cursor_attach_output_layout(cursor, output_layout);
     arrange(output);

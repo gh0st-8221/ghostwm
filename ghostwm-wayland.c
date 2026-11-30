@@ -2431,17 +2431,32 @@ static void handle_new_toplevel(struct wl_listener *listener, void *data) {
     client->workspace = client->output ? client->output->workspace : 0;
     client->width = default_width;
     client->height = default_height;
+    client->fw = default_width;
+    client->fh = default_height;
     client->floating = toplevel->parent != NULL;
     if (toplevel->parent) {
         Client *parent;
         wl_list_for_each(parent, &clients, link) if (parent->xdg == toplevel->parent) {
             client->output = parent->output;
             client->workspace = parent->workspace;
-            client->x = parent->x + (parent->width - client->width) / 2;
-            client->y = parent->y + (parent->height - client->height) / 2;
+            client->fx = parent->fx + (parent->fw - client->fw) / 2;
+            client->fy = parent->fy + (parent->fh - client->fh) / 2;
             break;
         }
     }
+    if (client->output && !toplevel->parent) {
+        int width, height, ox, oy;
+        if (output_geometry(client->output, &width, &height, &ox, &oy)) {
+            int work_width = client->output->work_width > 0 ? client->output->work_width : width;
+            int work_height = client->output->work_height > 0 ? client->output->work_height : height;
+            client->fx = client->output->work_x + (work_width - client->fw) / 2;
+            client->fy = client->output->work_y + (work_height - client->fh) / 2;
+        }
+    }
+    client->x = client->fx;
+    client->y = client->fy;
+    client->width = client->fw;
+    client->height = client->fh;
     client->tree = wlr_scene_xdg_surface_create(windows_tree, toplevel->base);
     if (!client->tree) {
         free(client);
@@ -2577,6 +2592,14 @@ static void handle_xwayland_map(struct wl_listener *listener, void *data) {
     XClient *client = wl_container_of(listener, client, map);
     if (!client->surface->surface) return;
     client->mapped = 1;
+    if (!client->creation_order) client->creation_order = ++creation_counter;
+    int output_width, output_height, output_x, output_y;
+    if (client->output && output_geometry(client->output, &output_width, &output_height, &output_x, &output_y) && (client->fw < 100 || client->fh < 80)) {
+        client->fw = client->surface->width >= 100 ? client->surface->width : default_width;
+        client->fh = client->surface->height >= 80 ? client->surface->height : default_height;
+        client->fx = client->surface->x - output_x;
+        client->fy = client->surface->y - output_y;
+    }
     client->tree = wlr_scene_subsurface_tree_create(windows_tree, client->surface->surface);
     if (!client->tree) return;
     client->decoration_tree = wlr_scene_tree_create(windows_tree);

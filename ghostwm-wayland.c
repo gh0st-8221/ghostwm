@@ -2224,7 +2224,7 @@ static void handle_new_output(struct wl_listener *listener, void *data) {
         return;
     }
     snprintf(output->name, sizeof(output->name), "%s", wlr->name);
-    wl_list_insert(&outputs, &output->link);
+    wl_list_insert(&outputs.prev, &output->link);
     wlr_output_layout_add_auto(output_layout, wlr);
     reorder_outputs();
     if (default_monitor[0]) {
@@ -2827,6 +2827,9 @@ static void reorder_outputs(void) {
         if (heights[i] > max_height) max_height = heights[i];
         wlr_output_layout_remove(output_layout, ordered[i]->wlr);
     }
+    for (size_t i = 0; i < count; i++) wl_list_remove(&ordered[i]->link);
+    wl_list_init(&outputs);
+    for (size_t i = count; i > 0; i--) wl_list_insert(&outputs, &ordered[i - 1]->link);
     int x = 0;
     for (size_t i = 0; i < count; i++) {
         wlr_output_layout_add(output_layout, ordered[i]->wlr, x, (max_height - heights[i]) / 2);

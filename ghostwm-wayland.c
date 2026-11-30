@@ -527,6 +527,58 @@ static void move_direction(int direction) {
     }
 }
 
+static Output *output_target(Output *from, const char *argument) {
+    Output *list[MAX_OUTPUTS];
+    size_t count = 0;
+    Output *output;
+    wl_list_for_each(output, &outputs, link) {
+        if (count < MAX_OUTPUTS) list[count++] = output;
+    }
+    if (!count) return NULL;
+    size_t index = 0;
+    for (size_t i = 0; i < count; i++) if (list[i] == from) index = i;
+    if (!strcmp(argument, "next")) return list[(index + 1) % count];
+    if (!strcmp(argument, "prev")) return list[(index + count - 1) % count];
+    if (!strcmp(argument, "left") || !strcmp(argument, "right") || !strcmp(argument, "up") || !strcmp(argument, "down")) {
+        int fw, fh, fx, fy;
+        output_geometry(from, &fw, &fh, &fx, &fy);
+        double cx = fx + fw / 2.0;
+        double cy = fy + fh / 2.0;
+        int direction = !strcmp(argument, "left") ? 0 : !strcmp(argument, "right") ? 1 : !strcmp(argument, "up") ? 2 : 3;
+        Output *best = NULL;
+        double best_score = 1e30;
+        for (size_t i = 0; i < count; i++) {
+            if (list[i] == from) continue;
+            int w, h, x, y;
+            output_geometry(list[i], &w, &h, &x, &y);
+            double dx = x + w / 2.0 - cx;
+            double dy = y + h / 2.0 - cy;
+            double primary = direction == 0 ? -dx : direction == 1 ? dx : direction == 2 ? -dy : dy;
+            double secondary = direction < 2 ? (dy < 0 ? -dy : dy) : (dx < 0 ? -dx : dx);
+            if (primary <= 0) continue;
+            double score = primary + secondary * 2.0;
+            if (score < best_score) {
+                best = list[i];
+                best_score = score;
+            }
+        }
+        return best;
+    }
+    int width, height;
+    if (sscanf(argument, "%dx%d", &width, &height) == 2) {
+        for (size_t i = 0; i < count; i++) {
+            int w, h, x, y;
+            output_geometry(list[i], &w, &h, &x, &y);
+            if (w == width && h == height) return list[i];
+        }
+    }
+    char *end = NULL;
+    long number = strtol(argument, &end, 10);
+    if (end && *end == 0 && number >= 1 && (size_t)number <= count) return list[number - 1];
+    for (size_t i = 0; i < count; i++) if (!strcmp(list[i]->name, argument)) return list[i];
+    return NULL;
+}
+
 static void execute_command(const char *command) {
     Output *output = focused ? focused->output : first_output();
     Client *client = current_client(output);

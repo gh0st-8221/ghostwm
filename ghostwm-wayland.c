@@ -1,0 +1,836 @@
+#define _POSIX_C_SOURCE 200809L
+#include <wayland-server-core.h>
+#include <wlr/backend.h>
+#include <wlr/render/allocator.h>
+#include <wlr/render/wlr_renderer.h>
+#include <wlr/types/wlr_compositor.h>
+#include <wlr/types/wlr_cursor.h>
+#include <wlr/types/wlr_data_device.h>
+#include <wlr/types/wlr_output.h>
+#include <wlr/types/wlr_output_layout.h>
+#include <wlr/types/wlr_scene.h>
+#include <wlr/types/wlr_seat.h>
+#include <wlr/types/wlr_xdg_shell.h>
+#include <wlr/types/wlr_keyboard.h>
+#include <wlr/types/wlr_input_device.h>
+#include <wlr/util/log.h>
+#include <wlr/xwayland.h>
+#include <xkbcommon/xkbcommon.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#define MAX_CLIENTS 1024
+#define MAX_OUTPUTS 32
+#define MAX_KEYS 256
+#define MAX_AUTOSTART 64
+#define MAX_WS 9
+
+typedef struct Client Client;
+typedef struct Output Output;
+
+struct Client {
+    struct wl_list link;
+    struct wlr_xdg_toplevel *xdg;
+    struct wlr_scene_tree *tree;
+    struct wl_listener map;
+    struct wl_listener unmap;
+    struct wl_listener destroy;
+    struct wl_listener request_fullscreen;
+    Output *output;
+    int workspace;
+    int floating;
+    int fullscreen;
+    int minimized;
+    int mapped;
+    int x;
+    int y;
+    int width;
+    int height;
+    uint64_t focus_order;
+};
+
+struct Output {
+    struct wl_list link;
+    struct wlr_output *wlr;
+    struct wl_listener frame;
+    struct wl_listener destroy;
+    struct wlr_scene_tree *tree;
+    int workspace;
+    int tiling;
+    char name[64];
+};
+
+typedef struct {
+    uint32_t modifiers;
+    xkb_keysym_t symbol;
+    char command[128];
+} KeyBinding;
+
+static struct wl_display *display;
+static struct wl_event_loop *event_loop;
+static struct wlr_backend *backend;
+static struct wlr_renderer *renderer;
+static struct wlr_allocator *allocator;
+static struct wlr_output_layout *output_layout;
+static struct wlr_scene *scene;
+static struct wlr_scene_tree *background_tree;
+static struct wlr_xdg_shell *xdg_shell;
+static struct wlr_seat *seat;
+static struct wlr_cursor *cursor;
+static struct wlr_xwayland *xwayland;
+static struct wl_listener new_output;
+static struct wl_listener new_input;
+static struct wl_listener new_xdg_toplevel;
+static struct wl_listener cursor_motion;
+static struct wl_listener cursor_motion_absolute;
+static struct wl_listener cursor_button;
+static struct wl_listener cursor_axis;
+static struct wl_listener cursor_frame;
+static struct wl_list outputs;
+static struct wl_list clients;
+static Client *focused;
+static uint64_t focus_counter;
+static int workspace_count = 4;
+static int border_width = 1;
+static int default_width = 1920;
+static int default_height = 1080;
+static int running = 1;
+static int reload_requested;
+static int drag_mode;
+static double drag_x;
+static double drag_y;
+static int drag_cx;
+static int drag_cy;
+static Client *drag_client;
+static KeyBinding keybindings[MAX_KEYS];
+static size_t keybinding_count;
+static char *autostart[MAX_AUTOSTART];
+static size_t autostart_count;
+static char setup_command[1024];
+static char default_monitor[64];
+static char socket_name[128];
+
+static void arrange(Output *output);
+static void focus_client(Client *client);
+static void switch_workspace(Output *output, int workspace);
+static void execute_command(const char *command);
+
+static char *trim(char *value) {
+    while (*value == ' ' || *value == '\t') value++;
+    size_t length = strlen(value);
+    while (length && (value[length - 1] == ' ' || value[length - 1] == '\t' || value[length - 1] == '\r' || value[length - 1] == '\n')) value[--length] = 0;
+    return value;
+}
+
+static int clamp_int(int value, int minimum, int maximum) {
+    if (maximum < minimum) maximum = minimum;
+    if (value < minimum) return minimum;
+    if (value > maximum) return maximum;
+    return value;
+}
+
+static Output *first_output(void) {
+    Output *output;
+    wl_list_for_each(output, &outputs, link) return output;
+    return NULL;
+}
+
+static Output *output_at(double lx, double ly) {
+    struct wlr_output *wlr = wlr_output_layout_output_at(output_layout, lx, ly);
+    Output *output;
+    if (!wlr) return first_output();
+    wl_list_for_each(output, &outputs, link) if (output->wlr == wlr) return output;
+    return first_output();
+}
+
+static Client *client_from_surface(struct wlr_surface *surface) {
+    Client *client;
+    if (!surface) return NULL;
+    wl_list_for_each(client, &clients, link) {
+        if (client->xdg->base->surface == surface) return client;
+    }
+    return NULL;
+}
+
+static int client_visible(Client *client) {
+    return client->mapped && !client->minimized && client->output && client->workspace == client->output->workspace;
+}
+
+static int output_geometry(Output *output, int *width, int *height, int *x, int *y) {
+    struct wlr_box box;
+    wlr_output_layout_get_box(output_layout, output->wlr, &box);
+    *width = box.width;
+    *height = box.height;
+    *x = box.x;
+    *y = box.y;
+    return box.width > 0 && box.height > 0;
+}
+
+static void place_client(Client *client, int x, int y, int width, int height) {
+    client->x = x;
+    client->y = y;
+    client->width = width > 1 ? width : 1;
+    client->height = height > 1 ? height : 1;
+    wlr_scene_node_set_position(&client->tree->node, x, y);
+    wlr_xdg_toplevel_set_size(client->xdg, client->width, client->height);
+}
+
+static void set_client_enabled(Client *client, int enabled) {
+    wlr_scene_node_set_enabled(&client->tree->node, enabled);
+    if (!enabled && focused == client) focus_client(NULL);
+}
+
+static void arrange(Output *output) {
+    if (!output) return;
+    int width, height, ox, oy;
+    if (!output_geometry(output, &width, &height, &ox, &oy)) return;
+    Client *visible[MAX_CLIENTS];
+    size_t count = 0;
+    Client *client;
+    wl_list_for_each(client, &clients, link) {
+        int show = client->output == output && client_visible(client);
+        set_client_enabled(client, show);
+        if (show && !client->fullscreen && !client->floating && count < MAX_CLIENTS) visible[count++] = client;
+    }
+    int gap = border_width * 2;
+    int half = width / 2;
+    for (size_t i = 0; i < count; i++) {
+        int x = 0;
+        int y = 0;
+        int w = width;
+        int h = height;
+        if (output->tiling && count > 1) {
+            if (i == 0) {
+                w = half - gap;
+            } else {
+                int rows = (int)count - 1;
+                int row_height = height / rows;
+                x = half;
+                y = (int)(i - 1) * row_height;
+                w = width - half - gap;
+                h = row_height - gap;
+            }
+        }
+        place_client(visible[i], x, y, w - gap, h - gap);
+    }
+    wl_list_for_each(client, &clients, link) {
+        if (client->output != output || !client_visible(client)) continue;
+        if (client->fullscreen) place_client(client, 0, 0, width, height);
+        else if (client->floating) {
+            client->x = clamp_int(client->x, 0, width - 80);
+            client->y = clamp_int(client->y, 0, height - 60);
+            client->width = clamp_int(client->width, 100, width - client->x);
+            client->height = clamp_int(client->height, 80, height - client->y);
+            wlr_scene_node_set_position(&client->tree->node, client->x, client->y);
+            wlr_xdg_toplevel_set_size(client->xdg, client->width, client->height);
+        }
+    }
+}
+
+static void focus_client(Client *client) {
+    if (focused == client) return;
+    if (focused) {
+        wlr_xdg_toplevel_set_activated(focused->xdg, false);
+        wlr_scene_node_raise_to_top(&focused->tree->node);
+    }
+    focused = client;
+    if (!client) {
+        wlr_seat_keyboard_notify_clear_focus(seat);
+        return;
+    }
+    if (client->workspace != client->output->workspace) switch_workspace(client->output, client->workspace);
+    client->minimized = 0;
+    client->focus_order = ++focus_counter;
+    wlr_scene_node_set_enabled(&client->tree->node, true);
+    wlr_scene_node_raise_to_top(&client->tree->node);
+    wlr_xdg_toplevel_set_activated(client->xdg, true);
+    wlr_seat_keyboard_notify_enter(seat, client->xdg->base->surface, NULL, 0, NULL);
+}
+
+static Client *current_client(Output *output) {
+    if (focused && focused->output == output && client_visible(focused)) return focused;
+    Client *client;
+    Client *best = NULL;
+    wl_list_for_each(client, &clients, link) {
+        if (client->output == output && client_visible(client) && (!best || client->focus_order > best->focus_order)) best = client;
+    }
+    return best;
+}
+
+static void switch_workspace(Output *output, int workspace) {
+    if (!output || workspace < 0 || workspace >= workspace_count || output->workspace == workspace) return;
+    output->workspace = workspace;
+    arrange(output);
+    focus_client(current_client(output));
+}
+
+static void toggle_minimize(Client *client) {
+    if (!client) return;
+    client->minimized = !client->minimized;
+    arrange(client->output);
+    if (client->minimized && focused == client) focus_client(current_client(client->output));
+    else if (!client->minimized) focus_client(client);
+}
+
+static void toggle_fullscreen(Client *client) {
+    if (!client) return;
+    client->fullscreen = !client->fullscreen;
+    wlr_xdg_toplevel_set_fullscreen(client->xdg, client->fullscreen);
+    arrange(client->output);
+    if (client->fullscreen) focus_client(client);
+}
+
+static void toggle_tiling(Output *output) {
+    if (!output) return;
+    output->tiling = !output->tiling;
+    arrange(output);
+}
+
+static void move_to_workspace(Client *client, int workspace) {
+    if (!client || workspace < 0 || workspace >= workspace_count) return;
+    Output *output = client->output;
+    int was_focused = focused == client;
+    client->workspace = workspace;
+    arrange(output);
+    if (was_focused) focus_client(current_client(output));
+}
+
+static void move_to_output(Client *client, Output *target) {
+    if (!client || !target || client->output == target) return;
+    Output *old = client->output;
+    client->output = target;
+    client->workspace = target->workspace;
+    arrange(old);
+    arrange(target);
+    focus_client(client);
+}
+
+static void spawn_command(const char *command) {
+    pid_t pid = fork();
+    if (pid == 0) {
+        setsid();
+        execl("/bin/sh", "sh", "-c", command, (char *)NULL);
+        _exit(127);
+    }
+}
+
+static void run_autostart(void) {
+    for (size_t i = 0; i < autostart_count; i++) spawn_command(autostart[i]);
+}
+
+static uint32_t parse_modifiers(char *value) {
+    uint32_t modifiers = 0;
+    char *save = NULL;
+    for (char *part = strtok_r(value, "+", &save); part; part = strtok_r(NULL, "+", &save)) {
+        if (!strcmp(part, "Mod4") || !strcmp(part, "Super")) modifiers |= WLR_MODIFIER_LOGO;
+        else if (!strcmp(part, "Mod1") || !strcmp(part, "Alt")) modifiers |= WLR_MODIFIER_ALT;
+        else if (!strcmp(part, "Shift")) modifiers |= WLR_MODIFIER_SHIFT;
+        else if (!strcmp(part, "Control") || !strcmp(part, "Ctrl")) modifiers |= WLR_MODIFIER_CTRL;
+    }
+    return modifiers;
+}
+
+static void add_keybinding(const char *key, const char *command) {
+    if (keybinding_count >= MAX_KEYS) return;
+    char buffer[128];
+    snprintf(buffer, sizeof(buffer), "%s", key);
+    char *last = strrchr(buffer, '+');
+    char *symbol_name = buffer;
+    uint32_t modifiers = 0;
+    if (last) {
+        *last = 0;
+        modifiers = parse_modifiers(buffer);
+        symbol_name = last + 1;
+    }
+    xkb_keysym_t symbol = xkb_keysym_from_name(symbol_name, XKB_KEYSYM_CASE_INSENSITIVE);
+    if (symbol == XKB_KEY_NoSymbol && strlen(symbol_name) == 1) symbol = (xkb_keysym_t)symbol_name[0];
+    if (symbol == XKB_KEY_NoSymbol) return;
+    KeyBinding *binding = &keybindings[keybinding_count++];
+    binding->modifiers = modifiers;
+    binding->symbol = symbol;
+    snprintf(binding->command, sizeof(binding->command), "%s", command);
+}
+
+static void load_config(void) {
+    for (size_t i = 0; i < autostart_count; i++) free(autostart[i]);
+    autostart_count = 0;
+    keybinding_count = 0;
+    setup_command[0] = 0;
+    default_monitor[0] = 0;
+    const char *home = getenv("HOME");
+    if (!home) return;
+    char path[1024];
+    snprintf(path, sizeof(path), "%s/.config/ghostwm/config.toml", home);
+    FILE *file = fopen(path, "r");
+    if (!file) {
+        add_keybinding("Mod4+f", "fullscreen");
+        return;
+    }
+    char line[2048];
+    char section[64] = "";
+    while (fgets(line, sizeof(line), file)) {
+        char *text = trim(line);
+        if (!*text || *text == '#') continue;
+        if (*text == '[') {
+            char *end = strchr(text, ']');
+            if (end) {
+                *end = 0;
+                snprintf(section, sizeof(section), "%s", trim(text + 1));
+            }
+            continue;
+        }
+        char *equal = strchr(text, '=');
+        if (!equal) continue;
+        *equal = 0;
+        char *key = trim(text);
+        char *value = trim(equal + 1);
+        size_t length = strlen(value);
+        int quoted = length >= 2 && ((value[0] == '"' && value[length - 1] == '"') || (value[0] == '\'' && value[length - 1] == '\''));
+        if (quoted) {
+            value[length - 1] = 0;
+            value++;
+        }
+        if (!strcmp(section, "general")) {
+            if (!strcmp(key, "border_width")) border_width = clamp_int(atoi(value), 0, 20);
+            else if (!strcmp(key, "default_width")) default_width = clamp_int(atoi(value), 100, 16000);
+            else if (!strcmp(key, "default_height")) default_height = clamp_int(atoi(value), 100, 16000);
+            else if (!strcmp(key, "workspaces")) workspace_count = clamp_int(atoi(value), 1, MAX_WS);
+        } else if (!strcmp(section, "monitors") && quoted) {
+            if (!strcmp(key, "setup")) snprintf(setup_command, sizeof(setup_command), "%s", value);
+            else if (!strcmp(key, "default")) snprintf(default_monitor, sizeof(default_monitor), "%s", value);
+        } else if (!strcmp(section, "autostart") && quoted && !strcmp(key, "cmd") && autostart_count < MAX_AUTOSTART) {
+            autostart[autostart_count++] = strdup(value);
+        } else if (!strcmp(section, "keys") && quoted) {
+            add_keybinding(key, value);
+        }
+    }
+    fclose(file);
+    add_keybinding("Mod4+f", "fullscreen");
+}
+
+static void focus_direction(int direction) {
+    if (!focused) return;
+    double cx = focused->x + focused->width / 2.0;
+    double cy = focused->y + focused->height / 2.0;
+    Client *client;
+    Client *best = NULL;
+    double best_score = 1e30;
+    wl_list_for_each(client, &clients, link) {
+        if (client == focused || client->output != focused->output || !client_visible(client)) continue;
+        double dx = client->x + client->width / 2.0 - cx;
+        double dy = client->y + client->height / 2.0 - cy;
+        double primary = direction == 0 ? -dx : direction == 1 ? dx : direction == 2 ? -dy : dy;
+        double secondary = direction < 2 ? (dy < 0 ? -dy : dy) : (dx < 0 ? -dx : dx);
+        if (primary <= 0) continue;
+        double score = primary + secondary * 2.0;
+        if (score < best_score) {
+            best = client;
+            best_score = score;
+        }
+    }
+    if (best) focus_client(best);
+}
+
+static void move_direction(int direction) {
+    if (!focused) return;
+    Client *target = NULL;
+    double cx = focused->x + focused->width / 2.0;
+    double cy = focused->y + focused->height / 2.0;
+    double score_best = 1e30;
+    Client *client;
+    wl_list_for_each(client, &clients, link) {
+        if (client == focused || client->output != focused->output || !client_visible(client)) continue;
+        double dx = client->x + client->width / 2.0 - cx;
+        double dy = client->y + client->height / 2.0 - cy;
+        double primary = direction == 0 ? -dx : direction == 1 ? dx : direction == 2 ? -dy : dy;
+        double secondary = direction < 2 ? (dy < 0 ? -dy : dy) : (dx < 0 ? -dx : dx);
+        if (primary <= 0) continue;
+        double score = primary + secondary * 2.0;
+        if (score < score_best) {
+            target = client;
+            score_best = score;
+        }
+    }
+    if (!target) return;
+    int x = focused->x;
+    int y = focused->y;
+    int width = focused->width;
+    int height = focused->height;
+    focused->x = target->x;
+    focused->y = target->y;
+    target->x = x;
+    target->y = y;
+    if (focused->floating) {
+        place_client(focused, focused->x, focused->y, width, height);
+        place_client(target, target->x, target->y, target->width, target->height);
+    } else {
+        struct wl_list *a = &focused->link;
+        struct wl_list *b = &target->link;
+        struct wl_list tmp;
+        wl_list_insert(a, &tmp);
+        wl_list_remove(a);
+        wl_list_insert(b, a);
+        wl_list_remove(b);
+        wl_list_insert(&tmp, b);
+        wl_list_remove(&tmp);
+        arrange(focused->output);
+    }
+}
+
+static void execute_command(const char *command) {
+    Output *output = focused ? focused->output : first_output();
+    Client *client = current_client(output);
+    if (!strcmp(command, "fullscreen")) toggle_fullscreen(client);
+    else if (!strcmp(command, "minimize")) toggle_minimize(client);
+    else if (!strcmp(command, "toggle-tiling")) toggle_tiling(output);
+    else if (!strcmp(command, "close-window")) {
+        if (client) wlr_xdg_toplevel_send_close(client->xdg);
+    } else if (!strcmp(command, "alt-tab")) {
+        spawn_command("rofi -show window");
+    } else if (!strcmp(command, "focus-left")) focus_direction(0);
+    else if (!strcmp(command, "focus-right")) focus_direction(1);
+    else if (!strcmp(command, "focus-up")) focus_direction(2);
+    else if (!strcmp(command, "focus-down")) focus_direction(3);
+    else if (!strcmp(command, "move-left")) move_direction(0);
+    else if (!strcmp(command, "move-right")) move_direction(1);
+    else if (!strcmp(command, "move-up")) move_direction(2);
+    else if (!strcmp(command, "move-down")) move_direction(3);
+    else if (!strncmp(command, "workspace ", 10)) switch_workspace(output, atoi(command + 10) - 1);
+    else if (!strncmp(command, "move-to-workspace ", 18)) move_to_workspace(client, atoi(command + 18) - 1);
+    else if (!strncmp(command, "send-to-monitor ", 16)) {
+        Output *target;
+        wl_list_for_each(target, &outputs, link) {
+            if (!strcmp(target->name, command + 16)) {
+                move_to_output(client, target);
+                break;
+            }
+        }
+    } else if (!strncmp(command, "focus-monitor ", 14)) {
+        Output *target;
+        wl_list_for_each(target, &outputs, link) {
+            if (!strcmp(target->name, command + 14)) {
+                if (current_client(target)) focus_client(current_client(target));
+                break;
+            }
+        }
+    } else spawn_command(command);
+}
+
+static void handle_key(struct wl_listener *listener, void *data) {
+    (void)listener;
+    struct wlr_keyboard_key_event *event = data;
+    struct wlr_keyboard *keyboard = wlr_keyboard_from_input_device(event->keyboard);
+    uint32_t modifiers = wlr_keyboard_get_modifiers(keyboard);
+    const xkb_keysym_t *symbols;
+    int count = xkb_state_key_get_syms(keyboard->xkb_state, event->keycode + 8, &symbols);
+    int handled = 0;
+    if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
+        for (int i = 0; i < count; i++) {
+            for (size_t j = 0; j < keybinding_count; j++) {
+                if (symbols[i] == keybindings[j].symbol && modifiers == keybindings[j].modifiers) {
+                    execute_command(keybindings[j].command);
+                    handled = 1;
+                }
+            }
+        }
+    }
+    if (!handled) wlr_seat_keyboard_notify_key(seat, event->time_msec, event->keycode, event->state);
+}
+
+static void keyboard_modifiers(struct wl_listener *listener, void *data) {
+    (void)data;
+    struct wlr_input_device *device = wl_container_of(listener, device, events);
+    struct wlr_keyboard *keyboard = wlr_keyboard_from_input_device(device);
+    wlr_seat_set_keyboard(seat, device);
+    wlr_seat_keyboard_notify_modifiers(seat, &keyboard->modifiers);
+}
+
+static void new_keyboard(struct wlr_input_device *device) {
+    struct wlr_keyboard *keyboard = wlr_keyboard_from_input_device(device);
+    struct xkb_context *context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+    struct xkb_keymap *keymap = xkb_keymap_new_from_names(context, NULL, XKB_KEYMAP_COMPILE_NO_FLAGS);
+    wlr_keyboard_set_keymap(keyboard, keymap);
+    xkb_keymap_unref(keymap);
+    xkb_context_unref(context);
+    wlr_keyboard_set_repeat_info(keyboard, 25, 600);
+    struct wl_listener *key = calloc(1, sizeof(*key));
+    struct wl_listener *mods = calloc(1, sizeof(*mods));
+    key->notify = handle_key;
+    mods->notify = keyboard_modifiers;
+    wl_signal_add(&keyboard->events.key, key);
+    wl_signal_add(&keyboard->events.modifiers, mods);
+    wlr_seat_set_keyboard(seat, device);
+}
+
+static void handle_new_input(struct wl_listener *listener, void *data) {
+    (void)listener;
+    struct wlr_input_device *device = data;
+    if (device->type == WLR_INPUT_DEVICE_KEYBOARD) new_keyboard(device);
+    else wlr_cursor_attach_input_device(cursor, device);
+    uint32_t capabilities = WL_SEAT_CAPABILITY_POINTER;
+    if (seat->keyboard_state.keyboard) capabilities |= WL_SEAT_CAPABILITY_KEYBOARD;
+    wlr_seat_set_capabilities(seat, capabilities);
+}
+
+static void handle_cursor_motion(struct wl_listener *listener, void *data) {
+    (void)listener;
+    struct wlr_event_pointer_motion *event = data;
+    wlr_cursor_move(cursor, event->device, event->delta_x, event->delta_y);
+    wlr_seat_pointer_notify_motion(seat, event->time_msec, cursor->x, cursor->y);
+}
+
+static void handle_cursor_motion_absolute(struct wl_listener *listener, void *data) {
+    (void)listener;
+    struct wlr_event_pointer_motion_absolute *event = data;
+    wlr_cursor_warp_absolute(cursor, event->device, event->x, event->y);
+    wlr_seat_pointer_notify_motion(seat, event->time_msec, cursor->x, cursor->y);
+}
+
+static void handle_cursor_button(struct wl_listener *listener, void *data) {
+    (void)listener;
+    struct wlr_event_pointer_button *event = data;
+    if (event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
+        double sx, sy;
+        struct wlr_scene_node *node = wlr_scene_node_at(&scene->tree.node, cursor->x, cursor->y, &sx, &sy);
+        struct wlr_scene_surface *surface_node = node ? wlr_scene_surface_from_node(node) : NULL;
+        Client *client = surface_node ? client_from_surface(surface_node->surface) : NULL;
+        if (client) focus_client(client);
+        wlr_seat_pointer_notify_button(seat, event->time_msec, event->button, event->state);
+    } else {
+        wlr_seat_pointer_notify_button(seat, event->time_msec, event->button, event->state);
+    }
+}
+
+static void handle_cursor_axis(struct wl_listener *listener, void *data) {
+    (void)listener;
+    struct wlr_event_pointer_axis *event = data;
+    wlr_seat_pointer_notify_axis(seat, event->time_msec, event->orientation, event->delta, event->delta_discrete, event->source);
+}
+
+static void handle_cursor_frame(struct wl_listener *listener, void *data) {
+    (void)listener;
+    (void)data;
+    wlr_seat_pointer_notify_frame(seat);
+}
+
+static void handle_output_frame(struct wl_listener *listener, void *data) {
+    (void)data;
+    Output *output = wl_container_of(listener, output, frame);
+    struct wlr_scene_output *scene_output = wlr_scene_get_scene_output(scene, output->wlr);
+    if (scene_output) wlr_scene_output_commit(scene_output, NULL);
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    if (scene_output) wlr_scene_output_send_frame_done(scene_output, &now);
+}
+
+static void handle_output_destroy(struct wl_listener *listener, void *data) {
+    (void)data;
+    Output *output = wl_container_of(listener, output, destroy);
+    Client *client, *temporary;
+    Output *fallback = first_output();
+    if (fallback == output) fallback = NULL;
+    wl_list_for_each_safe(client, temporary, &clients, link) {
+        if (client->output == output) {
+            client->output = fallback;
+            if (fallback) client->workspace = fallback->workspace;
+        }
+    }
+    if (focused && focused->output == output) focus_client(NULL);
+    wl_list_remove(&output->frame.link);
+    wl_list_remove(&output->destroy.link);
+    wl_list_remove(&output->link);
+    free(output);
+}
+
+static void handle_new_output(struct wl_listener *listener, void *data) {
+    (void)listener;
+    struct wlr_output *wlr = data;
+    if (!wlr_output_init_render(wlr, allocator, renderer)) return;
+    struct wlr_output_mode *mode = wlr_output_preferred_mode(wlr);
+    if (mode) wlr_output_set_mode(wlr, mode);
+    wlr_output_enable(wlr, true);
+    if (!wlr_output_commit(wlr)) return;
+    Output *output = calloc(1, sizeof(*output));
+    if (!output) return;
+    output->wlr = wlr;
+    output->workspace = 0;
+    output->tiling = 1;
+    snprintf(output->name, sizeof(output->name), "%s", wlr->name);
+    wl_list_insert(&outputs, &output->link);
+    wlr_output_layout_add_auto(output_layout, wlr);
+    output->tree = wlr_scene_tree_create(&scene->tree);
+    wlr_scene_output_create(scene, wlr);
+    output->frame.notify = handle_output_frame;
+    output->destroy.notify = handle_output_destroy;
+    wl_signal_add(&wlr->events.frame, &output->frame);
+    wl_signal_add(&wlr->events.destroy, &output->destroy);
+    wlr_cursor_attach_output_layout(cursor, output_layout);
+    arrange(output);
+}
+
+static void handle_toplevel_map(struct wl_listener *listener, void *data) {
+    (void)data;
+    Client *client = wl_container_of(listener, client, map);
+    client->mapped = 1;
+    arrange(client->output);
+    focus_client(client);
+}
+
+static void handle_toplevel_unmap(struct wl_listener *listener, void *data) {
+    (void)data;
+    Client *client = wl_container_of(listener, client, unmap);
+    client->mapped = 0;
+    if (focused == client) focus_client(current_client(client->output));
+    arrange(client->output);
+}
+
+static void handle_toplevel_destroy(struct wl_listener *listener, void *data) {
+    (void)data;
+    Client *client = wl_container_of(listener, client, destroy);
+    Output *output = client->output;
+    if (focused == client) focus_client(NULL);
+    wl_list_remove(&client->map.link);
+    wl_list_remove(&client->unmap.link);
+    wl_list_remove(&client->destroy.link);
+    wl_list_remove(&client->request_fullscreen.link);
+    wl_list_remove(&client->link);
+    free(client);
+    arrange(output);
+    if (output) focus_client(current_client(output));
+}
+
+static void handle_request_fullscreen(struct wl_listener *listener, void *data) {
+    Client *client = wl_container_of(listener, client, request_fullscreen);
+    struct wlr_xdg_toplevel_set_fullscreen_event *event = data;
+    client->fullscreen = event->fullscreen;
+    arrange(client->output);
+}
+
+static void handle_new_toplevel(struct wl_listener *listener, void *data) {
+    (void)listener;
+    struct wlr_xdg_toplevel *toplevel = data;
+    Client *client = calloc(1, sizeof(*client));
+    if (!client) return;
+    client->xdg = toplevel;
+    client->output = output_at(cursor->x, cursor->y);
+    if (!client->output) client->output = first_output();
+    client->workspace = client->output ? client->output->workspace : 0;
+    client->width = default_width;
+    client->height = default_height;
+    client->floating = 0;
+    client->tree = wlr_scene_xdg_surface_create(&scene->tree, toplevel->base);
+    if (!client->tree) {
+        free(client);
+        return;
+    }
+    wlr_scene_node_set_enabled(&client->tree->node, false);
+    client->map.notify = handle_toplevel_map;
+    client->unmap.notify = handle_toplevel_unmap;
+    client->destroy.notify = handle_toplevel_destroy;
+    client->request_fullscreen.notify = handle_request_fullscreen;
+    wl_signal_add(&toplevel->base->surface->events.map, &client->map);
+    wl_signal_add(&toplevel->base->surface->events.unmap, &client->unmap);
+    wl_signal_add(&toplevel->events.destroy, &client->destroy);
+    wl_signal_add(&toplevel->events.request_fullscreen, &client->request_fullscreen);
+    wl_list_insert(&clients, &client->link);
+    wlr_xdg_toplevel_set_size(toplevel, client->width, client->height);
+}
+
+static void handle_xwayland_ready(struct wl_listener *listener, void *data) {
+    (void)listener;
+    (void)data;
+    wlr_xwayland_set_seat(xwayland, seat);
+}
+
+static void handle_reload_signal(void) {
+    reload_requested = 1;
+}
+
+static void handle_sigusr1(int signal_number) {
+    (void)signal_number;
+    handle_reload_signal();
+}
+
+static void reload_config(void) {
+    load_config();
+    if (setup_command[0]) spawn_command(setup_command);
+    Output *output;
+    wl_list_for_each(output, &outputs, link) arrange(output);
+    run_autostart();
+}
+
+static void setup_cursor(void) {
+    cursor = wlr_cursor_create();
+    wlr_cursor_attach_output_layout(cursor, output_layout);
+    cursor_motion.notify = handle_cursor_motion;
+    cursor_motion_absolute.notify = handle_cursor_motion_absolute;
+    cursor_button.notify = handle_cursor_button;
+    cursor_axis.notify = handle_cursor_axis;
+    cursor_frame.notify = handle_cursor_frame;
+    wl_signal_add(&cursor->events.motion, &cursor_motion);
+    wl_signal_add(&cursor->events.motion_absolute, &cursor_motion_absolute);
+    wl_signal_add(&cursor->events.button, &cursor_button);
+    wl_signal_add(&cursor->events.axis, &cursor_axis);
+    wl_signal_add(&cursor->events.frame, &cursor_frame);
+}
+
+int main(void) {
+    wlr_log_init(WLR_INFO, NULL);
+    wl_list_init(&outputs);
+    wl_list_init(&clients);
+    load_config();
+    display = wl_display_create();
+    if (!display) return 1;
+    event_loop = wl_display_get_event_loop(display);
+    backend = wlr_backend_autocreate(event_loop, NULL);
+    if (!backend) return 1;
+    renderer = wlr_renderer_autocreate(backend);
+    if (!renderer || !wlr_renderer_init_wl_display(renderer, display)) return 1;
+    allocator = wlr_allocator_autocreate(backend, renderer);
+    if (!allocator) return 1;
+    output_layout = wlr_output_layout_create(display);
+    scene = wlr_scene_create();
+    if (!output_layout || !scene) return 1;
+    wlr_scene_attach_output_layout(scene, output_layout);
+    wlr_compositor_create(display, 5, renderer);
+    wlr_data_device_manager_create(display);
+    xdg_shell = wlr_xdg_shell_create(display, 3);
+    if (!xdg_shell) return 1;
+    seat = wlr_seat_create(display, "seat0");
+    setup_cursor();
+    new_output.notify = handle_new_output;
+    new_input.notify = handle_new_input;
+    new_xdg_toplevel.notify = handle_new_toplevel;
+    wl_signal_add(&backend->events.new_output, &new_output);
+    wl_signal_add(&backend->events.new_input, &new_input);
+    wl_signal_add(&xdg_shell->events.new_toplevel, &new_xdg_toplevel);
+    if (wlr_backend_is_multi(backend)) {
+        struct wlr_backend *head;
+        wl_list_for_each(head, &backend->backends, link) wlr_backend_start(head);
+    }
+    xwayland = wlr_xwayland_create(display, compositor, true);
+    if (xwayland) {
+        static struct wl_listener xwayland_ready;
+        xwayland_ready.notify = handle_xwayland_ready;
+        wl_signal_add(&xwayland->events.ready, &xwayland_ready);
+    }
+    const char *socket = wl_display_add_socket_auto(display);
+    if (!socket) return 1;
+    snprintf(socket_name, sizeof(socket_name), "%s", socket);
+    setenv("WAYLAND_DISPLAY", socket, 1);
+    if (!wlr_backend_start(backend)) return 1;
+    if (setup_command[0]) spawn_command(setup_command);
+    run_autostart();
+    wl_event_loop_add_signal(event_loop, SIGUSR1, handle_sigusr1, NULL);
+    wl_display_run(display);
+    wl_display_destroy_clients(display);
+    wl_display_destroy(display);
+    return 0;
+}

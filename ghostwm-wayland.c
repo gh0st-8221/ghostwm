@@ -13,6 +13,7 @@
 #include <wlr/types/wlr_xdg_shell.h>
 #include <wlr/types/wlr_keyboard.h>
 #include <wlr/types/wlr_input_device.h>
+#include <wlr/types/wlr_pointer.h>
 #include <wlr/util/log.h>
 #include <wlr/xwayland.h>
 #include <xkbcommon/xkbcommon.h>
@@ -45,6 +46,7 @@ struct Client {
     struct wl_listener unmap;
     struct wl_listener destroy;
     struct wl_listener request_fullscreen;
+    struct wl_listener commit;
     Output *output;
     int workspace;
     int floating;
@@ -593,21 +595,21 @@ static void handle_new_input(struct wl_listener *listener, void *data) {
 
 static void handle_cursor_motion(struct wl_listener *listener, void *data) {
     (void)listener;
-    struct wlr_event_pointer_motion *event = data;
-    wlr_cursor_move(cursor, event->device, event->delta_x, event->delta_y);
+    struct wlr_pointer_motion_event *event = data;
+    wlr_cursor_move(cursor, &event->pointer->base, event->delta_x, event->delta_y);
     wlr_seat_pointer_notify_motion(seat, event->time_msec, cursor->x, cursor->y);
 }
 
 static void handle_cursor_motion_absolute(struct wl_listener *listener, void *data) {
     (void)listener;
-    struct wlr_event_pointer_motion_absolute *event = data;
-    wlr_cursor_warp_absolute(cursor, event->device, event->x, event->y);
+    struct wlr_pointer_motion_absolute_event *event = data;
+    wlr_cursor_warp_absolute(cursor, &event->pointer->base, event->x, event->y);
     wlr_seat_pointer_notify_motion(seat, event->time_msec, cursor->x, cursor->y);
 }
 
 static void handle_cursor_button(struct wl_listener *listener, void *data) {
     (void)listener;
-    struct wlr_event_pointer_button *event = data;
+    struct wlr_pointer_button_event *event = data;
     if (event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
         double sx, sy;
         struct wlr_scene_node *node = wlr_scene_node_at(&scene->tree.node, cursor->x, cursor->y, &sx, &sy);
@@ -622,7 +624,7 @@ static void handle_cursor_button(struct wl_listener *listener, void *data) {
 
 static void handle_cursor_axis(struct wl_listener *listener, void *data) {
     (void)listener;
-    struct wlr_event_pointer_axis *event = data;
+    struct wlr_pointer_axis_event *event = data;
     wlr_seat_pointer_notify_axis(seat, event->time_msec, event->orientation, event->delta, event->delta_discrete, event->source);
 }
 
@@ -712,10 +714,17 @@ static void handle_toplevel_destroy(struct wl_listener *listener, void *data) {
     wl_list_remove(&client->unmap.link);
     wl_list_remove(&client->destroy.link);
     wl_list_remove(&client->request_fullscreen.link);
+    wl_list_remove(&client->commit.link);
     wl_list_remove(&client->link);
     free(client);
     arrange(output);
     if (output) focus_client(current_client(output));
+}
+
+static void handle_toplevel_commit(struct wl_listener *listener, void *data) {
+    (void)data;
+    Client *client = wl_container_of(listener, client, commit);
+    if (client->xdg->base->initial_commit) wlr_xdg_surface_schedule_configure(client->xdg->base);
 }
 
 static void handle_request_fullscreen(struct wl_listener *listener, void *data) {
@@ -747,10 +756,12 @@ static void handle_new_toplevel(struct wl_listener *listener, void *data) {
     client->unmap.notify = handle_toplevel_unmap;
     client->destroy.notify = handle_toplevel_destroy;
     client->request_fullscreen.notify = handle_request_fullscreen;
+    client->commit.notify = handle_toplevel_commit;
     wl_signal_add(&toplevel->base->surface->events.map, &client->map);
     wl_signal_add(&toplevel->base->surface->events.unmap, &client->unmap);
     wl_signal_add(&toplevel->events.destroy, &client->destroy);
     wl_signal_add(&toplevel->events.request_fullscreen, &client->request_fullscreen);
+    wl_signal_add(&toplevel->base->surface->events.commit, &client->commit);
     wl_list_insert(&clients, &client->link);
     wlr_xdg_toplevel_set_size(toplevel, client->width, client->height);
 }

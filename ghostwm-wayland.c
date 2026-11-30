@@ -860,6 +860,9 @@ static void move_to_workspace(Client *client, int workspace) {
 static void move_to_output(Client *client, Output *target) {
     if (!client || !target || client->output == target) return;
     Output *old = client->output;
+    if (client->fullscreen) set_client_fullscreen(client, 0);
+    if (client->maximized) set_client_maximized(client, 0);
+    if (client->minimized) set_client_minimized(client, 0);
     client->output = target;
     client->workspace = target->workspace;
     int width, height, ox, oy;
@@ -873,6 +876,26 @@ static void move_to_output(Client *client, Output *target) {
     arrange(target);
     focus_client(client);
     warp_client(client);
+}
+
+static void move_xclient_to_output(XClient *client, Output *target) {
+    if (!client || !target || client->output == target) return;
+    Output *old = client->output;
+    if (client->fullscreen) set_xclient_fullscreen(client, 0);
+    if (client->maximized) set_xclient_maximized(client, 0);
+    if (client->minimized) set_xclient_minimized(client, 0);
+    client->output = target;
+    client->workspace = target->workspace;
+    int width, height, ox, oy;
+    if (output_geometry(target, &width, &height, &ox, &oy)) {
+        int work_width = target->work_width > 0 ? target->work_width : width;
+        int work_height = target->work_height > 0 ? target->work_height : height;
+        place_xclient(client, target->work_x + (work_width - client->width) / 2, target->work_y + (work_height - client->height) / 2, client->width, client->height);
+    }
+    arrange(old);
+    arrange(target);
+    focus_xclient(client);
+    warp_xclient(client);
 }
 
 static void spawn_command(const char *command) {
@@ -1135,13 +1158,7 @@ static void move_direction(int direction) {
         if (!output_geometry(next, &nw, &nh, &nx, &ny)) return;
         if (moving_client) move_to_output(moving_client, next);
         else {
-            moving_xclient->output = next;
-            moving_xclient->workspace = next->workspace;
-            place_xclient(moving_xclient, (nw - moving_xclient->width) / 2, (nh - moving_xclient->height) / 2, moving_xclient->width, moving_xclient->height);
-            arrange(output);
-            arrange(next);
-            focus_xclient(moving_xclient);
-            warp_xclient(moving_xclient);
+            move_xclient_to_output(moving_xclient, next);
         }
         return;
     }
@@ -1622,18 +1639,8 @@ static void execute_command(const char *command) {
         }
     } else if (!strncmp(command, "send-to-monitor ", 16)) {
         Output *target = output_target(output, command + 16);
-        if (target && xclient && target != output) {
-            int width, height, x, y;
-            if (output_geometry(target, &width, &height, &x, &y)) {
-                xclient->output = target;
-                xclient->workspace = target->workspace;
-                place_xclient(xclient, (width - xclient->width) / 2, (height - xclient->height) / 2, xclient->width, xclient->height);
-                arrange(output);
-                arrange(target);
-                focus_xclient(xclient);
-                warp_xclient(xclient);
-            }
-        } else if (target && client) move_to_output(client, target);
+        if (target && xclient && target != output) move_xclient_to_output(xclient, target);
+        else if (target && client) move_to_output(client, target);
     } else if (!strncmp(command, "focus-monitor ", 14)) {
         Output *target = output_target(output, command + 14);
         if (target) {
@@ -1942,17 +1949,7 @@ static void handle_cursor_button(struct wl_listener *listener, void *data) {
         if (xdragged && mode == 1) {
             Output *target_output = output_at(cursor->x, cursor->y);
             if (target_output && target_output != xdragged->output) {
-                Output *old_output = xdragged->output;
-                int width, height, ox, oy;
-                xdragged->output = target_output;
-                xdragged->workspace = target_output->workspace;
-                if (output_geometry(target_output, &width, &height, &ox, &oy)) {
-                    int work_width = target_output->work_width > 0 ? target_output->work_width : width;
-                    int work_height = target_output->work_height > 0 ? target_output->work_height : height;
-                    place_xclient(xdragged, target_output->work_x + (work_width - xdragged->width) / 2, target_output->work_y + (work_height - xdragged->height) / 2, xdragged->width, xdragged->height);
-                }
-                arrange(old_output);
-                arrange(target_output);
+                move_xclient_to_output(xdragged, target_output);
             } else if (xdragged->output && xdragged->output->tiling && !xdragged->floating) {
                 int width, height, ox, oy;
                 if (output_geometry(xdragged->output, &width, &height, &ox, &oy)) {

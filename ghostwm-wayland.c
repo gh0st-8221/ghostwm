@@ -1125,84 +1125,94 @@ static void open_menu(void) {
 }
 
 static void execute_command(const char *command) {
-    Output *output = focused ? focused->output : focused_xclient && focused_xclient->output ? focused_xclient->output : first_output();
+    Output *output = output_at(cursor->x, cursor->y);
     Client *client = current_client(output);
+    XClient *xclient = current_xclient(output);
+    if (client && xclient && xclient->focus_order > client->focus_order) client = NULL;
+    else xclient = NULL;
     if (!strcmp(command, "fullscreen")) {
-        if (focused_xclient) set_xclient_fullscreen(focused_xclient, !focused_xclient->fullscreen);
+        if (xclient) set_xclient_fullscreen(xclient, !xclient->fullscreen);
         else toggle_fullscreen(client);
     } else if (!strcmp(command, "minimize")) {
-        if (focused_xclient) {
-            focused_xclient->minimized = !focused_xclient->minimized;
-            if (focused_xclient->tree) wlr_scene_node_set_enabled(&focused_xclient->tree->node, !focused_xclient->minimized);
-            update_xclient_decorations(focused_xclient);
-            wlr_xwayland_surface_set_minimized(focused_xclient->surface, focused_xclient->minimized);
-            if (focused_xclient->minimized) focus_xclient(NULL);
+        if (xclient) {
+            xclient->minimized = !xclient->minimized;
+            if (xclient->tree) wlr_scene_node_set_enabled(&xclient->tree->node, !xclient->minimized);
+            update_xclient_decorations(xclient);
+            wlr_xwayland_surface_set_minimized(xclient->surface, xclient->minimized);
+            if (xclient->minimized && focused_xclient == xclient) focus_xclient(NULL);
         } else toggle_minimize(client);
-    }
-    else if (!strcmp(command, "toggle-tiling")) toggle_tiling(output);
-    else if (!strcmp(command, "toggle-floating")) {
-        if (focused_xclient) {
-            focused_xclient->floating = !focused_xclient->floating;
-            arrange(focused_xclient->output);
+    } else if (!strcmp(command, "toggle-tiling")) {
+        toggle_tiling(output);
+    } else if (!strcmp(command, "toggle-floating")) {
+        if (xclient) {
+            xclient->floating = !xclient->floating;
+            arrange(xclient->output);
         } else toggle_floating(client);
-    }
-    else if (!strcmp(command, "close-window")) {
-        if (focused_xclient) wlr_xwayland_surface_close(focused_xclient->surface);
+    } else if (!strcmp(command, "close-window")) {
+        if (xclient) wlr_xwayland_surface_close(xclient->surface);
         else if (client) wlr_xdg_toplevel_send_close(client->xdg);
     } else if (!strcmp(command, "alt-tab")) {
         open_menu();
-    } else if (!strcmp(command, "focus-left")) focus_direction(0);
-    else if (!strcmp(command, "focus-right")) focus_direction(1);
-    else if (!strcmp(command, "focus-up")) focus_direction(2);
-    else if (!strcmp(command, "focus-down")) focus_direction(3);
-    else if (!strcmp(command, "move-left")) move_direction(0);
-    else if (!strcmp(command, "move-right")) move_direction(1);
-    else if (!strcmp(command, "move-up")) move_direction(2);
-    else if (!strcmp(command, "move-down")) move_direction(3);
-    else if (!strncmp(command, "workspace ", 10)) switch_workspace(output, atoi(command + 10) - 1);
-    else if (!strncmp(command, "move-to-workspace ", 18)) {
-        if (focused_xclient) {
-            int workspace = atoi(command + 18) - 1;
-            if (workspace >= 0 && workspace < workspace_count) {
-                focused_xclient->workspace = workspace;
-                arrange(focused_xclient->output);
-                focus_xclient(NULL);
-            }
-        } else move_to_workspace(client, atoi(command + 18) - 1);
-    }
-    else if (!strncmp(command, "send-to-monitor ", 16)) {
+    } else if (!strcmp(command, "focus-left")) {
+        focus_direction(0);
+    } else if (!strcmp(command, "focus-right")) {
+        focus_direction(1);
+    } else if (!strcmp(command, "focus-up")) {
+        focus_direction(2);
+    } else if (!strcmp(command, "focus-down")) {
+        focus_direction(3);
+    } else if (!strcmp(command, "move-left")) {
+        move_direction(0);
+    } else if (!strcmp(command, "move-right")) {
+        move_direction(1);
+    } else if (!strcmp(command, "move-up")) {
+        move_direction(2);
+    } else if (!strcmp(command, "move-down")) {
+        move_direction(3);
+    } else if (!strncmp(command, "workspace ", 10)) {
+        switch_workspace(output, atoi(command + 10) - 1);
+    } else if (!strncmp(command, "move-to-workspace ", 18)) {
+        int workspace = atoi(command + 18) - 1;
+        if (workspace >= 0 && workspace < workspace_count) {
+            if (xclient) {
+                xclient->workspace = workspace;
+                arrange(xclient->output);
+                if (focused_xclient == xclient) focus_xclient(NULL);
+            } else move_to_workspace(client, workspace);
+        }
+    } else if (!strncmp(command, "send-to-monitor ", 16)) {
         Output *target = output_target(output, command + 16);
-        if (target && focused_xclient) {
-            XClient *moving = focused_xclient;
+        if (target && xclient && target != output) {
             int width, height, x, y;
             if (output_geometry(target, &width, &height, &x, &y)) {
-                moving->output = target;
-                moving->workspace = target->workspace;
-                place_xclient(moving, (width - moving->width) / 2, (height - moving->height) / 2, moving->width, moving->height);
+                xclient->output = target;
+                xclient->workspace = target->workspace;
+                place_xclient(xclient, (width - xclient->width) / 2, (height - xclient->height) / 2, xclient->width, xclient->height);
                 arrange(output);
                 arrange(target);
-                focus_xclient(moving);
-                warp_xclient(moving);
+                focus_xclient(xclient);
+                warp_xclient(xclient);
             }
-        } else if (target) move_to_output(client, target);
+        } else if (target && client) move_to_output(client, target);
     } else if (!strncmp(command, "focus-monitor ", 14)) {
         Output *target = output_target(output, command + 14);
         if (target) {
             Client *target_client = current_client(target);
-            XClient *target_xclient = NULL;
-            XClient *candidate;
-            wl_list_for_each(candidate, &xclients, link) if (candidate->output == target && xclient_visible(candidate) && (!target_xclient || candidate->focus_order > target_xclient->focus_order)) target_xclient = candidate;
+            XClient *target_xclient = current_xclient(target);
             if (target_xclient && (!target_client || target_xclient->focus_order > target_client->focus_order)) {
                 focus_xclient(target_xclient);
                 warp_xclient(target_xclient);
-            }
-            else if (target_client) focus_client(target_client);
-            else {
+            } else if (target_client) {
+                focus_client(target_client);
+                warp_client(target_client);
+            } else {
                 int width, height, x, y;
                 if (output_geometry(target, &width, &height, &x, &y)) wlr_cursor_warp(cursor, NULL, x + width / 2.0, y + height / 2.0);
             }
         }
-    } else spawn_command(command);
+    } else {
+        spawn_command(command);
+    }
 }
 
 static void handle_key(struct wl_listener *listener, void *data) {

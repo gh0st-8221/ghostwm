@@ -197,6 +197,7 @@ static XClient *focused_xclient;
 static struct wlr_surface *pointer_surface;
 static int drag_mode;
 static uint32_t drag_edges;
+static uint32_t drag_button;
 static double drag_start_x;
 static double drag_start_y;
 static int drag_origin_x;
@@ -1376,13 +1377,25 @@ static void update_drag(void) {
         int y = drag_origin_y - oy;
         int w = drag_origin_width;
         int h = drag_origin_height;
+        int area_right = drag_xclient->output->work_x + (drag_xclient->output->work_width > 0 ? drag_xclient->output->work_width : width);
+        int area_bottom = drag_xclient->output->work_y + (drag_xclient->output->work_height > 0 ? drag_xclient->output->work_height : height);
         drag_xclient->floating = 1;
         if (drag_mode == 1) {
-            x = clamp_int(x + dx, drag_xclient->output->work_x, drag_xclient->output->work_x + (drag_xclient->output->work_width > 0 ? drag_xclient->output->work_width : width) - 80);
-            y = clamp_int(y + dy, drag_xclient->output->work_y, drag_xclient->output->work_y + (drag_xclient->output->work_height > 0 ? drag_xclient->output->work_height : height) - 60);
+            x = clamp_int(x + dx, drag_xclient->output->work_x, area_right - 80);
+            y = clamp_int(y + dy, drag_xclient->output->work_y, area_bottom - 60);
         } else {
-            w = clamp_int(w + dx, 100, width - x);
-            h = clamp_int(h + dy, 80, height - y);
+            if (drag_edges & WLR_EDGE_LEFT) {
+                x = clamp_int(x + dx, drag_xclient->output->work_x, x + w - 100);
+                w = drag_origin_width - (x - (drag_origin_x - ox));
+            }
+            if (drag_edges & WLR_EDGE_RIGHT) w = drag_origin_width + dx;
+            if (drag_edges & WLR_EDGE_TOP) {
+                y = clamp_int(y + dy, drag_xclient->output->work_y, y + h - 80);
+                h = drag_origin_height - (y - (drag_origin_y - oy));
+            }
+            if (drag_edges & WLR_EDGE_BOTTOM) h = drag_origin_height + dy;
+            w = clamp_int(w, 100, area_right - x);
+            h = clamp_int(h, 80, area_bottom - y);
         }
         place_xclient(drag_xclient, x, y, w, h);
         arrange(drag_xclient->output);
@@ -1398,17 +1411,61 @@ static void update_drag(void) {
     int y = drag_origin_y;
     int w = drag_origin_width;
     int h = drag_origin_height;
+    int area_right = drag_client->output->work_x + (drag_client->output->work_width > 0 ? drag_client->output->work_width : width);
+    int area_bottom = drag_client->output->work_y + (drag_client->output->work_height > 0 ? drag_client->output->work_height : height);
+    drag_client->floating = 1;
     if (drag_mode == 1) {
-        drag_client->floating = 1;
-        x = clamp_int(x + dx, drag_client->output->work_x, drag_client->output->work_x + (drag_client->output->work_width > 0 ? drag_client->output->work_width : width) - 80);
-        y = clamp_int(y + dy, drag_client->output->work_y, drag_client->output->work_y + (drag_client->output->work_height > 0 ? drag_client->output->work_height : height) - 60);
+        x = clamp_int(x + dx, drag_client->output->work_x, area_right - 80);
+        y = clamp_int(y + dy, drag_client->output->work_y, area_bottom - 60);
     } else {
-        drag_client->floating = 1;
-        w = clamp_int(w + dx, 100, width - x);
-        h = clamp_int(h + dy, 80, height - y);
+        if (drag_edges & WLR_EDGE_LEFT) {
+            x = clamp_int(x + dx, drag_client->output->work_x, x + w - 100);
+            w = drag_origin_width - (x - drag_origin_x);
+        }
+        if (drag_edges & WLR_EDGE_RIGHT) w = drag_origin_width + dx;
+        if (drag_edges & WLR_EDGE_TOP) {
+            y = clamp_int(y + dy, drag_client->output->work_y, y + h - 80);
+            h = drag_origin_height - (y - drag_origin_y);
+        }
+        if (drag_edges & WLR_EDGE_BOTTOM) h = drag_origin_height + dy;
+        w = clamp_int(w, 100, area_right - x);
+        h = clamp_int(h, 80, area_bottom - y);
     }
     place_client(drag_client, x, y, w, h);
     arrange(drag_client->output);
+}
+
+static void begin_client_drag(Client *client, int mode, uint32_t edges, uint32_t button) {
+    if (!client || !client->output) return;
+    focus_client(client);
+    drag_client = client;
+    drag_xclient = NULL;
+    drag_mode = mode;
+    drag_edges = edges;
+    drag_button = button;
+    drag_start_x = cursor->x;
+    drag_start_y = cursor->y;
+    drag_origin_x = client->x;
+    drag_origin_y = client->y;
+    drag_origin_width = client->width;
+    drag_origin_height = client->height;
+    if (mode == 2) wlr_xdg_toplevel_set_resizing(client->xdg, true);
+}
+
+static void begin_xclient_drag(XClient *client, int mode, uint32_t edges, uint32_t button) {
+    if (!client || !client->output) return;
+    focus_xclient(client);
+    drag_xclient = client;
+    drag_client = NULL;
+    drag_mode = mode;
+    drag_edges = edges;
+    drag_button = button;
+    drag_start_x = cursor->x;
+    drag_start_y = cursor->y;
+    drag_origin_x = client->x;
+    drag_origin_y = client->y;
+    drag_origin_width = client->width;
+    drag_origin_height = client->height;
 }
 
 static void notify_pointer_focus(uint32_t time_msec) {

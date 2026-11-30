@@ -2874,6 +2874,8 @@ static void handle_lock_surface_destroy(struct wl_listener *listener, void *data
             focus_lock_surface(next);
             break;
         }
+    } else if (locked) {
+        wlr_seat_keyboard_notify_clear_focus(seat);
     }
 
 static void handle_lock_new_surface(struct wl_listener *listener, void *data) {
@@ -2882,6 +2884,7 @@ static void handle_lock_new_surface(struct wl_listener *listener, void *data) {
     Output *output = output_by_wlr(lock_surface->output);
     if (!output) output = first_output();
     if (!output) return;
+    lock_surface->output = output->wlr;
     int width, height, x, y;
     if (!output_geometry(output, &width, &height, &x, &y)) return;
     wlr_session_lock_surface_v1_configure(lock_surface, width, height);

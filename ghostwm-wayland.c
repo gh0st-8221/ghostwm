@@ -91,8 +91,6 @@ struct Client {
     int fullscreen;
     int minimized;
     int maximized;
-    int mapped;
-    int associated;
     int old_floating;
     int old_x;
     int old_y;
@@ -137,6 +135,8 @@ struct XClient {
     int fullscreen;
     int minimized;
     int maximized;
+    int mapped;
+    int associated;
     int old_floating;
     int max_x;
     int max_y;

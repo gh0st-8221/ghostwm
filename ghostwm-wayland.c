@@ -1389,6 +1389,7 @@ static void notify_pointer_focus(uint32_t time_msec) {
         wlr_seat_pointer_notify_clear_focus(seat);
     }
     if (surface) wlr_seat_pointer_notify_motion(seat, time_msec, sx, sy);
+    else if (cursor_manager) wlr_cursor_set_xcursor(cursor, cursor_manager, "left_ptr");
 }
 
 static void handle_request_cursor(struct wl_listener *listener, void *data) {
@@ -1628,6 +1629,7 @@ static void handle_new_output(struct wl_listener *listener, void *data) {
     wl_signal_add(&wlr->events.commit, &output->commit);
     wl_signal_add(&wlr->events.destroy, &output->destroy);
     wlr_cursor_attach_output_layout(cursor, output_layout);
+    if (cursor_manager) wlr_cursor_set_xcursor(cursor, cursor_manager, "left_ptr");
     arrange(output);
     publish_output_configuration();
 }
@@ -2117,7 +2119,7 @@ static void setup_cursor(void) {
     cursor_manager = wlr_xcursor_manager_create(NULL, 24);
     if (cursor_manager) {
         wlr_xcursor_manager_load(cursor_manager, 1);
-        wlr_xcursor_manager_set_cursor_image(cursor_manager, "left_ptr", cursor);
+        wlr_cursor_set_xcursor(cursor, cursor_manager, "left_ptr");
     }
     wlr_cursor_attach_output_layout(cursor, output_layout);
     cursor_motion.notify = handle_cursor_motion;

@@ -556,9 +556,9 @@ static void execute_command(const char *command) {
 }
 
 static void handle_key(struct wl_listener *listener, void *data) {
-    (void)listener;
+    Keyboard *state = wl_container_of(listener, state, key);
     struct wlr_keyboard_key_event *event = data;
-    struct wlr_keyboard *keyboard = event->keyboard;
+    struct wlr_keyboard *keyboard = state->wlr;
     uint32_t modifiers = wlr_keyboard_get_modifiers(keyboard);
     const xkb_keysym_t *symbols;
     int count = xkb_state_key_get_syms(keyboard->xkb_state, event->keycode + 8, &symbols);

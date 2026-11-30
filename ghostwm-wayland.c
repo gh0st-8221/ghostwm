@@ -626,7 +626,11 @@ static void toggle_minimize(Client *client) {
 }
 
 static void set_client_maximized(Client *client, int maximized) {
-    if (!client || client->fullscreen) return;
+    if (!client) return;
+    if (client->fullscreen) {
+        wlr_xdg_toplevel_set_maximized(client->xdg, false);
+        return;
+    }
     if (client->maximized == maximized) {
         wlr_xdg_toplevel_set_maximized(client->xdg, maximized);
         return;
@@ -651,7 +655,11 @@ static void set_client_maximized(Client *client, int maximized) {
 }
 
 static void set_xclient_maximized(XClient *client, int maximized) {
-    if (!client || client->maximized == maximized || client->fullscreen) return;
+    if (!client) return;
+    if (client->fullscreen || client->maximized == maximized) {
+        wlr_xwayland_surface_set_maximized(client->surface, client->maximized, client->maximized);
+        return;
+    }
     if (maximized) {
         client->max_x = client->x;
         client->max_y = client->y;
@@ -2162,7 +2170,11 @@ static void handle_xwayland_request_configure(struct wl_listener *listener, void
 }
 
 static void set_xclient_fullscreen(XClient *client, int fullscreen) {
-    if (!client || client->fullscreen == fullscreen) return;
+    if (!client) return;
+    if (client->fullscreen == fullscreen) {
+        wlr_xwayland_surface_set_fullscreen(client->surface, fullscreen);
+        return;
+    }
     client->fullscreen = fullscreen;
     if (client->fullscreen) {
         client->old_x = client->x;

@@ -1388,6 +1388,8 @@ static void handle_output_destroy(struct wl_listener *listener, void *data) {
     wl_list_remove(&output->commit.link);
     wl_list_remove(&output->destroy.link);
     wl_list_remove(&output->link);
+    if (focused && focused->output == output) focus_client(NULL);
+    if (focused_xclient && focused_xclient->output == output) focus_xclient(NULL);
     Client *client, *temporary;
     Output *fallback = first_output();
     wl_list_for_each_safe(client, temporary, &clients, link) {
@@ -1396,8 +1398,6 @@ static void handle_output_destroy(struct wl_listener *listener, void *data) {
             if (fallback) client->workspace = fallback->workspace;
         }
     }
-    if (focused && focused->output == output) focus_client(NULL);
-    if (focused_xclient && focused_xclient->output == output) focus_xclient(NULL);
     XClient *xclient, *xtemporary;
     wl_list_for_each_safe(xclient, xtemporary, &xclients, link) {
         if (xclient->output == output) {
@@ -1478,6 +1478,10 @@ static void handle_toplevel_destroy(struct wl_listener *listener, void *data) {
     (void)data;
     Client *client = wl_container_of(listener, client, destroy);
     Output *output = client->output;
+    if (drag_client == client) {
+        drag_client = NULL;
+        drag_mode = 0;
+    }
     if (focused == client) focus_client(NULL);
     wl_list_remove(&client->map.link);
     wl_list_remove(&client->unmap.link);
@@ -1704,6 +1708,10 @@ static void handle_xwayland_destroy(struct wl_listener *listener, void *data) {
     (void)data;
     XClient *client = wl_container_of(listener, client, destroy);
     if (focused_xclient == client) focus_xclient(NULL);
+    if (drag_xclient == client) {
+        drag_xclient = NULL;
+        drag_mode = 0;
+    }
     if (client->tree) wlr_scene_node_destroy(&client->tree->node);
     if (client->decoration_tree) wlr_scene_node_destroy(&client->decoration_tree->node);
     wl_list_remove(&client->map.link);

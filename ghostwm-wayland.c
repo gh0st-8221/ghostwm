@@ -1754,7 +1754,17 @@ static void handle_new_toplevel(struct wl_listener *listener, void *data) {
     client->workspace = client->output ? client->output->workspace : 0;
     client->width = default_width;
     client->height = default_height;
-    client->floating = 0;
+    client->floating = toplevel->parent != NULL;
+    if (toplevel->parent) {
+        Client *parent;
+        wl_list_for_each(parent, &clients, link) if (parent->xdg == toplevel->parent) {
+            client->output = parent->output;
+            client->workspace = parent->workspace;
+            client->x = parent->x + (parent->width - client->width) / 2;
+            client->y = parent->y + (parent->height - client->height) / 2;
+            break;
+        }
+    }
     client->tree = wlr_scene_xdg_surface_create(windows_tree, toplevel->base);
     if (!client->tree) {
         free(client);
@@ -1855,11 +1865,25 @@ static void handle_xwayland_map(struct wl_listener *listener, void *data) {
         }
     }
     client->output = output_at(client->surface->x, client->surface->y);
+    if (client->surface->parent) {
+        XClient *parent;
+        wl_list_for_each(parent, &xclients, link) if (parent->surface == client->surface->parent) {
+            client->output = parent->output;
+            client->workspace = parent->workspace;
+            client->floating = 1;
+            break;
+        }
+    }
     client->workspace = client->output ? client->output->workspace : 0;
     client->x = client->surface->x;
     client->y = client->surface->y;
     client->width = client->surface->width > 0 ? client->surface->width : default_width;
     client->height = client->surface->height > 0 ? client->surface->height : default_height;
+    if (client->surface->override_redirect || wlr_xwayland_surface_has_window_type(client->surface, WLR_XWAYLAND_NET_WM_WINDOW_TYPE_DIALOG) || wlr_xwayland_surface_has_window_type(client->surface, WLR_XWAYLAND_NET_WM_WINDOW_TYPE_UTILITY) || wlr_xwayland_surface_has_window_type(client->surface, WLR_XWAYLAND_NET_WM_WINDOW_TYPE_MENU) || wlr_xwayland_surface_has_window_type(client->surface, WLR_XWAYLAND_NET_WM_WINDOW_TYPE_TOOLTIP) || wlr_xwayland_surface_has_window_type(client->surface, WLR_XWAYLAND_NET_WM_WINDOW_TYPE_NOTIFICATION) || wlr_xwayland_surface_has_window_type(client->surface, WLR_XWAYLAND_NET_WM_WINDOW_TYPE_SPLASH) || wlr_xwayland_surface_has_window_type(client->surface, WLR_XWAYLAND_NET_WM_WINDOW_TYPE_DROPDOWN_MENU) || wlr_xwayland_surface_has_window_type(client->surface, WLR_XWAYLAND_NET_WM_WINDOW_TYPE_POPUP_MENU)) client->floating = 1;
+    if (client->surface->parent) {
+        client->x = client->surface->parent->x + (client->surface->parent->width - client->width) / 2;
+        client->y = client->surface->parent->y + (client->surface->parent->height - client->height) / 2;
+    }
     client->old_x = client->x;
     client->old_y = client->y;
     client->old_width = client->width;

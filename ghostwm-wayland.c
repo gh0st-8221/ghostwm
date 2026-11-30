@@ -1956,7 +1956,7 @@ static void handle_cursor_button(struct wl_listener *listener, void *data) {
     struct wlr_pointer_button_event *event = data;
     double sx, sy;
     struct wlr_scene_node *node = wlr_scene_node_at(&scene->tree.node, cursor->x, cursor->y, &sx, &sy);
-    struct wlr_scene_surface *surface_node = node ? wlr_scene_surface_from_node(node) : NULL;
+    struct wlr_scene_surface *surface_node = node ? scene_surface_from_node_018(node) : NULL;
     Client *client = surface_node ? client_from_surface(surface_node->surface) : NULL;
     XClient *xclient = NULL;
     if (surface_node && !client) {

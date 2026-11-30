@@ -591,10 +591,12 @@ static void focus_client(Client *client) {
     if (!client) {
         if (focused) {
             wlr_xdg_toplevel_set_activated(focused->xdg, false);
+            if (focused->foreign) wlr_foreign_toplevel_handle_v1_set_activated(focused->foreign, false);
             focused = NULL;
         }
         if (focused_xclient) {
             wlr_xwayland_surface_activate(focused_xclient->surface, false);
+            if (focused_xclient->foreign) wlr_foreign_toplevel_handle_v1_set_activated(focused_xclient->foreign, false);
             focused_xclient = NULL;
         }
         wlr_seat_keyboard_notify_clear_focus(seat);
@@ -608,6 +610,7 @@ static void focus_client(Client *client) {
     if (focused == client && !focused_xclient) return;
     if (focused_xclient) {
         wlr_xwayland_surface_activate(focused_xclient->surface, false);
+        if (focused_xclient->foreign) wlr_foreign_toplevel_handle_v1_set_activated(focused_xclient->foreign, false);
         focused_xclient = NULL;
     }
     if (focused) {
@@ -718,6 +721,7 @@ static void set_client_maximized(Client *client, int maximized) {
 static void set_xclient_maximized(XClient *client, int maximized) {
     if (!client) return;
     if (client->fullscreen || client->maximized == maximized) {
+        if (client->foreign) wlr_foreign_toplevel_handle_v1_set_maximized(client->foreign, client->maximized);
         wlr_xwayland_surface_set_maximized(client->surface, client->maximized, client->maximized);
         return;
     }
@@ -2156,6 +2160,7 @@ static void handle_toplevel_destroy(struct wl_listener *listener, void *data) {
     wl_list_remove(&client->commit.link);
     if (client->decoration_tree) wlr_scene_node_destroy(&client->decoration_tree->node);
     wl_list_remove(&client->link);
+    destroy_client_foreign(client);
     free(client);
     arrange(output);
     if (output) focus_client(current_client(output));
@@ -2218,7 +2223,6 @@ static void handle_new_toplevel(struct wl_listener *listener, void *data) {
     Client *client = calloc(1, sizeof(*client));
     if (!client) return;
     client->xdg = toplevel;
-    create_client_foreign(client);
     wlr_xdg_toplevel_set_wm_capabilities(toplevel, (1 << WLR_XDG_TOPLEVEL_WM_CAPABILITIES_WINDOW_MENU) | (1 << WLR_XDG_TOPLEVEL_WM_CAPABILITIES_MAXIMIZE) | (1 << WLR_XDG_TOPLEVEL_WM_CAPABILITIES_FULLSCREEN) | (1 << WLR_XDG_TOPLEVEL_WM_CAPABILITIES_MINIMIZE));
     client->output = output_at(cursor->x, cursor->y);
     if (!client->output) client->output = first_output();
@@ -2279,17 +2283,24 @@ static void handle_new_toplevel(struct wl_listener *listener, void *data) {
     wl_signal_add(&toplevel->events.request_maximize, &client->request_maximize);
     wl_signal_add(&toplevel->base->surface->events.commit, &client->commit);
     wl_list_insert(&clients, &client->link);
+    create_client_foreign(client);
+    if (toplevel->parent) {
+        Client *parent;
+        wl_list_for_each(parent, &clients, link) if (parent != client && parent->xdg == toplevel->parent && parent->foreign) wlr_foreign_toplevel_handle_v1_set_parent(client->foreign, parent->foreign);
+    }
 }
 
 static void focus_xclient(XClient *client) {
     if (focused) {
         wlr_xdg_toplevel_set_activated(focused->xdg, false);
+        if (focused->foreign) wlr_foreign_toplevel_handle_v1_set_activated(focused->foreign, false);
         update_client_decorations(focused);
         focused = NULL;
     }
     Output *previous_output = focused_xclient ? focused_xclient->output : NULL;
     if (focused_xclient && focused_xclient != client) {
         wlr_xwayland_surface_activate(focused_xclient->surface, false);
+        if (focused_xclient->foreign) wlr_foreign_toplevel_handle_v1_set_activated(focused_xclient->foreign, false);
         update_xclient_decorations(focused_xclient);
     }
     focused_xclient = client;
@@ -2298,7 +2309,10 @@ static void focus_xclient(XClient *client) {
         if (fallback) {
             focus_client(fallback);
             warp_client(fallback);
-        } else wlr_seat_keyboard_notify_clear_focus(seat);
+        } else {
+            wlr_seat_keyboard_notify_clear_focus(seat);
+            update_shortcuts_inhibitors(NULL);
+        }
         return;
     }
     if (client->workspace != client->output->workspace) {
@@ -2423,6 +2437,7 @@ static void handle_xwayland_request_configure(struct wl_listener *listener, void
 static void set_xclient_fullscreen(XClient *client, int fullscreen) {
     if (!client) return;
     if (client->fullscreen == fullscreen) {
+        if (client->foreign) wlr_foreign_toplevel_handle_v1_set_fullscreen(client->foreign, fullscreen);
         wlr_xwayland_surface_set_fullscreen(client->surface, fullscreen);
         return;
     }
@@ -2469,8 +2484,15 @@ static void handle_xwayland_request_minimize(struct wl_listener *listener, void 
 }
 
 static void handle_xwayland_title(struct wl_listener *listener, void *data) {
-    (void)listener;
     (void)data;
+    XClient *client = wl_container_of(listener, client, set_title);
+    if (client->foreign) wlr_foreign_toplevel_handle_v1_set_title(client->foreign, client->surface->title ? client->surface->title : "");
+}
+
+static void handle_xwayland_class(struct wl_listener *listener, void *data) {
+    (void)data;
+    XClient *client = wl_container_of(listener, client, set_class);
+    if (client->foreign) wlr_foreign_toplevel_handle_v1_set_app_id(client->foreign, client->surface->class ? client->surface->class : "");
 }
 
 static void handle_xwayland_unmap(struct wl_listener *listener, void *data) {
@@ -2510,9 +2532,10 @@ static void handle_xwayland_destroy(struct wl_listener *listener, void *data) {
     wl_list_remove(&client->request_minimize.link);
     wl_list_remove(&client->request_maximize.link);
     wl_list_remove(&client->set_title.link);
+    wl_list_remove(&client->set_class.link);
     wl_list_remove(&client->link);
     Output *output = client->output;
-    destroy_client_foreign(client);
+    destroy_xclient_foreign(client);
     free(client);
     if (output) {
         arrange(output);
@@ -2541,6 +2564,7 @@ static void handle_new_xwayland_surface(struct wl_listener *listener, void *data
     client->request_minimize.notify = handle_xwayland_request_minimize;
     client->request_maximize.notify = handle_xwayland_request_maximize;
     client->set_title.notify = handle_xwayland_title;
+    client->set_class.notify = handle_xwayland_class;
     wl_signal_add(&surface->events.map, &client->map);
     wl_signal_add(&surface->events.unmap, &client->unmap);
     wl_signal_add(&surface->events.destroy, &client->destroy);
@@ -2553,6 +2577,7 @@ static void handle_new_xwayland_surface(struct wl_listener *listener, void *data
     wl_signal_add(&surface->events.request_minimize, &client->request_minimize);
     wl_signal_add(&surface->events.request_maximize, &client->request_maximize);
     wl_signal_add(&surface->events.set_title, &client->set_title);
+    wl_signal_add(&surface->events.set_class, &client->set_class);
     wl_list_insert(&xclients, &client->link);
     create_xclient_foreign(client);
 }

@@ -39,6 +39,6 @@ Supported settings include:
 - `[autostart]`: repeated `cmd` values
 - `[keys]`: key combinations mapped to commands
 
-The compositor supports native xdg-shell clients, workspaces, tiling and floating placement, directional focus and movement, fullscreen, minimize/restore, keyboard shortcuts, autostart, configuration reload with SIGUSR1, and an XWayland server when available.
+The compositor supports native xdg-shell clients, workspaces, tiling and floating placement, directional focus and movement, fullscreen, minimize/restore, keyboard shortcuts, autostart, configuration reload with SIGUSR1, and an XWayland server bootstrap. XWayland window management is not yet at feature parity with native xdg-shell clients.
 
 The Wayland implementation is an initial port. Features that depend on X11-specific behavior, including RandR monitor ordering, DPMS controls, pointer warping, and the original Rofi window-list integration, require Wayland-specific replacements.

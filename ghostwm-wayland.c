@@ -367,6 +367,17 @@ static void set_client_enabled(Client *client, int enabled) {
     if (!enabled && focused == client) focus_client(NULL);
 }
 
+static void warp_client(Client *client) {
+    if (!client || !client->output) return;
+    int width, height, ox, oy;
+    if (output_geometry(client->output, &width, &height, &ox, &oy)) wlr_cursor_warp(cursor, NULL, ox + client->x + client->width / 2.0, oy + client->y + client->height / 2.0);
+}
+
+static void warp_xclient(XClient *client) {
+    if (!client || !client->output) return;
+    wlr_cursor_warp(cursor, NULL, client->x + client->width / 2.0, client->y + client->height / 2.0);
+}
+
 static void arrange(Output *output) {
     if (!output) return;
     int width, height, ox, oy;
@@ -506,16 +517,27 @@ static void switch_workspace(Output *output, int workspace) {
     wl_list_for_each(xclient, &xclients, link) {
         if (xclient->output == output && xclient_visible(xclient) && (!xbest || xclient->focus_order > xbest->focus_order)) xbest = xclient;
     }
-    if (xbest && (!native || xbest->focus_order > native->focus_order)) focus_xclient(xbest);
-    else focus_client(native);
+    if (xbest && (!native || xbest->focus_order > native->focus_order)) {
+        focus_xclient(xbest);
+        warp_xclient(xbest);
+    } else {
+        focus_client(native);
+        warp_client(native);
+    }
 }
 
 static void toggle_minimize(Client *client) {
     if (!client) return;
     client->minimized = !client->minimized;
     arrange(client->output);
-    if (client->minimized && focused == client) focus_client(current_client(client->output));
-    else if (!client->minimized) focus_client(client);
+    if (client->minimized && focused == client) {
+        Client *next = current_client(client->output);
+        focus_client(next);
+        warp_client(next);
+    } else if (!client->minimized) {
+        focus_client(client);
+        warp_client(client);
+    }
     update_client_decorations(client);
 }
 
@@ -569,9 +591,15 @@ static void move_to_output(Client *client, Output *target) {
     Output *old = client->output;
     client->output = target;
     client->workspace = target->workspace;
+    int width, height, ox, oy;
+    if (output_geometry(target, &width, &height, &ox, &oy)) {
+        client->x = (width - client->width) / 2;
+        client->y = (height - client->height) / 2;
+    }
     arrange(old);
     arrange(target);
     focus_client(client);
+    warp_client(client);
 }
 
 static void spawn_command(const char *command) {
@@ -695,16 +723,18 @@ static double directional_score(double dx, double dy, int direction) {
 static void focus_direction(int direction) {
     if (!focused && !focused_xclient) return;
     Output *output = focused ? focused->output : focused_xclient->output;
-    double cx = focused ? focused->x + focused->width / 2.0 : focused_xclient->x + focused_xclient->width / 2.0;
-    double cy = focused ? focused->y + focused->height / 2.0 : focused_xclient->y + focused_xclient->height / 2.0;
+    int output_width, output_height, output_x, output_y;
+    output_geometry(output, &output_width, &output_height, &output_x, &output_y);
+    double cx = focused ? output_x + focused->x + focused->width / 2.0 : focused_xclient->x + focused_xclient->width / 2.0;
+    double cy = focused ? output_y + focused->y + focused->height / 2.0 : focused_xclient->y + focused_xclient->height / 2.0;
     double best_score = 1e30;
     Client *best_client = NULL;
     XClient *best_xclient = NULL;
     Client *client;
     wl_list_for_each(client, &clients, link) {
         if (client == focused || client->output != output || !client_visible(client)) continue;
-        double dx = client->x + client->width / 2.0 - cx;
-        double dy = client->y + client->height / 2.0 - cy;
+        double dx = output_x + client->x + client->width / 2.0 - cx;
+        double dy = output_y + client->y + client->height / 2.0 - cy;
         double score = directional_score(dx, dy, direction);
         if (score < best_score) {
             best_score = score;
@@ -724,8 +754,13 @@ static void focus_direction(int direction) {
             best_xclient = xclient;
         }
     }
-    if (best_client) focus_client(best_client);
-    else if (best_xclient) focus_xclient(best_xclient);
+    if (best_client) {
+        focus_client(best_client);
+        warp_client(best_client);
+    } else if (best_xclient) {
+        focus_xclient(best_xclient);
+        warp_xclient(best_xclient);
+    }
     else {
         Output *next = output_target(output, direction == 0 ? "left" : direction == 1 ? "right" : direction == 2 ? "up" : "down");
         if (next) {
@@ -734,8 +769,13 @@ static void focus_direction(int direction) {
             wl_list_for_each(xclient, &xclients, link) {
                 if (xclient->output == next && xclient_visible(xclient) && (!x_candidate || xclient->focus_order > x_candidate->focus_order)) x_candidate = xclient;
             }
-            if (x_candidate && (!candidate || x_candidate->focus_order > candidate->focus_order)) focus_xclient(x_candidate);
-            else if (candidate) focus_client(candidate);
+            if (x_candidate && (!candidate || x_candidate->focus_order > candidate->focus_order)) {
+                focus_xclient(x_candidate);
+                warp_xclient(x_candidate);
+            } else if (candidate) {
+                focus_client(candidate);
+                warp_client(candidate);
+            }
         }
     }
 }
@@ -803,17 +843,17 @@ static void move_direction(int direction) {
         focus_client(focused);
         return;
     }
-    int fx = focused ? focused->x : focused_xclient->x;
-    int fy = focused ? focused->y : focused_xclient->y;
+    int fx = focused ? output_x + focused->x : focused_xclient->x;
+    int fy = focused ? output_y + focused->y : focused_xclient->y;
     int fw = focused ? focused->width : focused_xclient->width;
     int fh = focused ? focused->height : focused_xclient->height;
-    int tx = target_client ? target_client->x : target_xclient->x;
-    int ty = target_client ? target_client->y : target_xclient->y;
+    int tx = target_client ? output_x + target_client->x : target_xclient->x;
+    int ty = target_client ? output_y + target_client->y : target_xclient->y;
     int tw = target_client ? target_client->width : target_xclient->width;
     int th = target_client ? target_client->height : target_xclient->height;
     if (focused) {
         focused->floating = 1;
-        place_client(focused, tx, ty, fw, fh);
+        place_client(focused, tx - output_x, ty - output_y, fw, fh);
     } else {
         focused_xclient->floating = 1;
         int width, height, ox, oy;
@@ -822,7 +862,7 @@ static void move_direction(int direction) {
     }
     if (target_client) {
         target_client->floating = 1;
-        place_client(target_client, fx, fy, tw, th);
+        place_client(target_client, fx - output_x, fy - output_y, tw, th);
     } else {
         target_xclient->floating = 1;
         int width, height, ox, oy;
@@ -830,6 +870,8 @@ static void move_direction(int direction) {
         place_xclient(target_xclient, fx - ox, fy - oy, tw, th);
     }
     arrange(output);
+    if (focused) warp_client(focused);
+    else warp_xclient(focused_xclient);
 }
 
 static Output *output_target(Output *from, const char *argument) {
@@ -1091,7 +1133,10 @@ static void execute_command(const char *command) {
             XClient *target_xclient = NULL;
             XClient *candidate;
             wl_list_for_each(candidate, &xclients, link) if (candidate->output == target && xclient_visible(candidate) && (!target_xclient || candidate->focus_order > target_xclient->focus_order)) target_xclient = candidate;
-            if (target_xclient && (!target_client || target_xclient->focus_order > target_client->focus_order)) focus_xclient(target_xclient);
+            if (target_xclient && (!target_client || target_xclient->focus_order > target_client->focus_order)) {
+                focus_xclient(target_xclient);
+                warp_xclient(target_xclient);
+            }
             else if (target_client) focus_client(target_client);
             else {
                 int width, height, x, y;

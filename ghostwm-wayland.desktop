@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=ghostwm Wayland
+Comment=Native Wayland tiling compositor
+Exec=ghostwm-wayland
+Type=Application
+DesktopNames=ghostwm

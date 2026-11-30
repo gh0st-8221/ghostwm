@@ -178,6 +178,7 @@ static struct wlr_seat *seat;
 static struct wlr_cursor *cursor;
 static struct wlr_xcursor_manager *cursor_manager;
 static struct wlr_xwayland *xwayland;
+static int xwayland_ready;
 static struct wl_listener new_output;
 static struct wl_listener new_input;
 static struct wl_listener new_xdg_toplevel;
@@ -2195,6 +2196,7 @@ static void handle_xwayland_ready(struct wl_listener *listener, void *data) {
     (void)listener;
     (void)data;
     wlr_xwayland_set_seat(xwayland, seat);
+    xwayland_ready = 1;
     update_xwayland_workareas();
     if (xwayland->display_name) setenv("DISPLAY", xwayland->display_name, 1);
     if (!autostart_started) {
@@ -2368,7 +2370,7 @@ static void handle_new_layer_surface(struct wl_listener *listener, void *data) {
 }
 
 static void update_xwayland_workareas(void) {
-    if (!xwayland) return;
+    if (!xwayland || !xwayland_ready) return;
     Output *output = first_output();
     if (!output) return;
     int width, height, x, y;

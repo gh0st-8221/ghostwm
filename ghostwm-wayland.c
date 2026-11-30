@@ -2055,6 +2055,29 @@ static void handle_output_destroy(struct wl_listener *listener, void *data) {
     Client *client, *temporary;
     wl_list_for_each_safe(client, temporary, &clients, link) {
         if (client->output != output) continue;
+        if (client->fullscreen) {
+            client->fullscreen = 0;
+            client->x = client->old_x;
+            client->y = client->old_y;
+            client->width = client->old_width;
+            client->height = client->old_height;
+            wlr_xdg_toplevel_set_fullscreen(client->xdg, false);
+            if (client->foreign) wlr_foreign_toplevel_handle_v1_set_fullscreen(client->foreign, false);
+        }
+        if (client->maximized) {
+            client->maximized = 0;
+            client->x = client->max_x;
+            client->y = client->max_y;
+            client->width = client->max_width;
+            client->height = client->max_height;
+            client->floating = client->max_floating;
+            wlr_xdg_toplevel_set_maximized(client->xdg, false);
+            if (client->foreign) wlr_foreign_toplevel_handle_v1_set_maximized(client->foreign, false);
+        }
+        if (client->minimized) {
+            client->minimized = 0;
+            if (client->foreign) wlr_foreign_toplevel_handle_v1_set_minimized(client->foreign, false);
+        }
         sync_foreign_output(client->foreign, &client->foreign_output, fallback);
         client->output = fallback;
         if (fallback) client->workspace = fallback->workspace;
@@ -2063,6 +2086,30 @@ static void handle_output_destroy(struct wl_listener *listener, void *data) {
     XClient *xclient, *xtemporary;
     wl_list_for_each_safe(xclient, xtemporary, &xclients, link) {
         if (xclient->output != output) continue;
+        if (xclient->fullscreen) {
+            xclient->fullscreen = 0;
+            xclient->x = xclient->old_x;
+            xclient->y = xclient->old_y;
+            xclient->width = xclient->old_width;
+            xclient->height = xclient->old_height;
+            wlr_xwayland_surface_set_fullscreen(xclient->surface, false);
+            if (xclient->foreign) wlr_foreign_toplevel_handle_v1_set_fullscreen(xclient->foreign, false);
+        }
+        if (xclient->maximized) {
+            xclient->maximized = 0;
+            xclient->x = xclient->max_x;
+            xclient->y = xclient->max_y;
+            xclient->width = xclient->max_width;
+            xclient->height = xclient->max_height;
+            xclient->floating = xclient->max_floating;
+            wlr_xwayland_surface_set_maximized(xclient->surface, false, false);
+            if (xclient->foreign) wlr_foreign_toplevel_handle_v1_set_maximized(xclient->foreign, false);
+        }
+        if (xclient->minimized) {
+            xclient->minimized = 0;
+            wlr_xwayland_surface_set_minimized(xclient->surface, false);
+            if (xclient->foreign) wlr_foreign_toplevel_handle_v1_set_minimized(xclient->foreign, false);
+        }
         sync_foreign_output(xclient->foreign, &xclient->foreign_output, fallback);
         xclient->output = fallback;
         if (fallback) {

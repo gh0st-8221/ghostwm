@@ -415,9 +415,13 @@ static void arrange(Output *output) {
         int y = 0;
         int w = width;
         int h = height;
-        if (output->tiling && total > 1) {
+        if (total == 1) {
+            w = width - gap;
+            h = height - gap;
+        } else if (output->tiling && total > 1) {
             if (i == 0) {
                 w = half - gap;
+                h = height - gap;
             } else {
                 int rows = (int)total - 1;
                 int row_height = height / rows;
@@ -427,8 +431,8 @@ static void arrange(Output *output) {
                 h = row_height - gap;
             }
         }
-        if (i < count) place_client(visible[i], x, y, w - gap, h - gap);
-        else place_xclient(xvisible[i - count], x, y, w - gap, h - gap);
+        if (i < count) place_client(visible[i], x, y, w, h);
+        else place_xclient(xvisible[i - count], x, y, w, h);
     }
     wl_list_for_each(client, &clients, link) {
         if (client->output != output || !client_visible(client)) continue;

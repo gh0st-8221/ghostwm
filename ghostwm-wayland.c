@@ -2199,6 +2199,10 @@ static void handle_output_destroy(struct wl_listener *listener, void *data) {
 static void handle_new_output(struct wl_listener *listener, void *data) {
     (void)listener;
     struct wlr_output *wlr = data;
+    int output_count = 0;
+    Output *existing_output;
+    wl_list_for_each(existing_output, &outputs, link) output_count++;
+    if (output_count >= MAX_OUTPUTS) return;
     if (!wlr_output_init_render(wlr, allocator, renderer)) return;
     struct wlr_output_state state;
     wlr_output_state_init(&state);

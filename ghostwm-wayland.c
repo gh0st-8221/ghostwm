@@ -79,6 +79,8 @@ struct XClient {
     int old_height;
     int fullscreen;
     int minimized;
+    int workspace;
+    int floating;
     uint64_t focus_order;
     struct wl_listener map;
     struct wl_listener unmap;
@@ -229,6 +231,21 @@ static int client_visible(Client *client) {
     return client->mapped && !client->minimized && client->output && client->workspace == client->output->workspace;
 }
 
+static int xclient_visible(XClient *client) {
+    return client->surface->mapped && !client->minimized && client->output && client->workspace == client->output->workspace;
+}
+
+static void place_xclient(XClient *client, int x, int y, int width, int height) {
+    int ox = 0, oy = 0, ow, oh;
+    if (client->output) output_geometry(client->output, &ow, &oh, &ox, &oy);
+    client->x = ox + x;
+    client->y = oy + y;
+    client->width = clamp_int(width, 100, 16000);
+    client->height = clamp_int(height, 80, 16000);
+    wlr_xwayland_surface_configure(client->surface, client->x, client->y, client->width, client->height);
+    if (client->tree) wlr_scene_node_set_position(&client->tree->node, client->x, client->y);
+}
+
 static int output_geometry(Output *output, int *width, int *height, int *x, int *y) {
     struct wlr_box box;
     wlr_output_layout_get_box(output_layout, output->wlr, &box);
@@ -300,9 +317,19 @@ static void arrange(Output *output) {
         set_client_enabled(client, show);
         if (show && output->tiling && !client->fullscreen && !client->floating && count < MAX_CLIENTS) visible[count++] = client;
     }
+    XClient *xvisible[MAX_CLIENTS];
+    size_t xcount = 0;
+    XClient *xclient;
+    wl_list_for_each(xclient, &xclients, link) {
+        int show = xclient->output == output && xclient_visible(xclient);
+        if (xclient->tree) wlr_scene_node_set_enabled(&xclient->tree->node, show);
+        if (show && output->tiling && !xclient->fullscreen && !xclient->floating && xcount < MAX_CLIENTS) xvisible[xcount++] = xclient;
+        if (!show && focused_xclient == xclient) focus_xclient(NULL);
+    }
+    size_t total = count + xcount;
     int gap = border_width * 2;
     int half = width / 2;
-    for (size_t i = 0; i < count; i++) {
+    for (size_t i = 0; i < total; i++) {
         int x = 0;
         int y = 0;
         int w = width;
@@ -319,7 +346,8 @@ static void arrange(Output *output) {
                 h = row_height - gap;
             }
         }
-        place_client(visible[i], x, y, w - gap, h - gap);
+        if (i < count) place_client(visible[i], x, y, w - gap, h - gap);
+        else place_xclient(xvisible[i - count], x, y, w - gap, h - gap);
     }
     wl_list_for_each(client, &clients, link) {
         if (client->output != output || !client_visible(client)) continue;
@@ -336,6 +364,17 @@ static void arrange(Output *output) {
             client->width = clamp_int(client->width, 100, width - client->x);
             client->height = clamp_int(client->height, 80, height - client->y);
             place_client(client, client->x, client->y, client->width, client->height);
+        }
+    }
+    wl_list_for_each(xclient, &xclients, link) {
+        if (xclient->output != output || !xclient_visible(xclient)) continue;
+        if (xclient->fullscreen) place_xclient(xclient, 0, 0, width, height);
+        else if (xclient->floating || !output->tiling) {
+            int local_x = xclient->x - ox;
+            int local_y = xclient->y - oy;
+            local_x = clamp_int(local_x, 0, width - 80);
+            local_y = clamp_int(local_y, 0, height - 60);
+            place_xclient(xclient, local_x, local_y, clamp_int(xclient->width, 100, width - local_x), clamp_int(xclient->height, 80, height - local_y));
         }
     }
 }
@@ -693,7 +732,16 @@ static void execute_command(const char *command) {
     else if (!strcmp(command, "move-up")) move_direction(2);
     else if (!strcmp(command, "move-down")) move_direction(3);
     else if (!strncmp(command, "workspace ", 10)) switch_workspace(output, atoi(command + 10) - 1);
-    else if (!strncmp(command, "move-to-workspace ", 18)) move_to_workspace(client, atoi(command + 18) - 1);
+    else if (!strncmp(command, "move-to-workspace ", 18)) {
+        if (focused_xclient) {
+            int workspace = atoi(command + 18) - 1;
+            if (workspace >= 0 && workspace < workspace_count) {
+                focused_xclient->workspace = workspace;
+                arrange(focused_xclient->output);
+                focus_xclient(NULL);
+            }
+        } else move_to_workspace(client, atoi(command + 18) - 1);
+    }
     else if (!strncmp(command, "send-to-monitor ", 16)) {
         Output *target = output_target(output, command + 16);
         if (target) move_to_output(client, target);
@@ -1080,6 +1128,7 @@ static void handle_xwayland_map(struct wl_listener *listener, void *data) {
     client->tree = wlr_scene_subsurface_tree_create(&scene->tree, client->surface->surface);
     if (!client->tree) return;
     client->output = output_at(client->surface->x, client->surface->y);
+    client->workspace = client->output ? client->output->workspace : 0;
     client->x = client->surface->x;
     client->y = client->surface->y;
     client->width = client->surface->width > 0 ? client->surface->width : default_width;
@@ -1097,7 +1146,7 @@ static void handle_xwayland_request_configure(struct wl_listener *listener, void
     XClient *client = wl_container_of(listener, client, request_configure);
     struct wlr_xwayland_surface_configure_event *event = data;
     if (client->fullscreen || client->minimized) return;
-    if (client->output && !client->output->tiling) {
+    if (client->output && (!client->output->tiling || client->floating)) {
         client->x = event->x;
         client->y = event->y;
         client->width = clamp_int(event->width, 100, 16000);

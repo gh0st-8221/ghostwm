@@ -14,7 +14,6 @@
 #include <wlr/types/wlr_keyboard.h>
 #include <wlr/types/wlr_input_device.h>
 #include <wlr/types/wlr_pointer.h>
-#include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_xcursor_manager.h>
 #include <wlr/util/log.h>
 #include <wlr/xwayland.h>
@@ -1017,7 +1016,8 @@ static void execute_command(const char *command) {
     } else if (!strcmp(command, "minimize")) {
         if (focused_xclient) {
             focused_xclient->minimized = !focused_xclient->minimized;
-            wlr_scene_node_set_enabled(&focused_xclient->tree->node, !focused_xclient->minimized);
+            if (focused_xclient->tree) wlr_scene_node_set_enabled(&focused_xclient->tree->node, !focused_xclient->minimized);
+            update_xclient_decorations(focused_xclient);
             wlr_xwayland_surface_set_minimized(focused_xclient->surface, focused_xclient->minimized);
             if (focused_xclient->minimized) focus_xclient(NULL);
         } else toggle_minimize(client);
@@ -1333,6 +1333,8 @@ static void handle_output_destroy(struct wl_listener *listener, void *data) {
             if (fallback) client->workspace = fallback->workspace;
         }
     }
+    if (focused && focused->output == output) focus_client(NULL);
+    if (focused_xclient && focused_xclient->output == output) focus_xclient(NULL);
     XClient *xclient, *xtemporary;
     wl_list_for_each_safe(xclient, xtemporary, &xclients, link) {
         if (xclient->output == output) {
@@ -1343,8 +1345,6 @@ static void handle_output_destroy(struct wl_listener *listener, void *data) {
             }
         }
     }
-    if (focused && focused->output == output) focus_client(NULL);
-    if (focused_xclient && focused_xclient->output == output) focus_xclient(NULL);
     if (output->background) wlr_scene_node_destroy(&output->background->node);
     free(output);
     if (fallback) arrange(fallback);
@@ -1611,7 +1611,8 @@ static void handle_xwayland_request_minimize(struct wl_listener *listener, void 
     XClient *client = wl_container_of(listener, client, request_minimize);
     struct wlr_xwayland_minimize_event *event = data;
     client->minimized = event->minimize;
-    wlr_scene_node_set_enabled(&client->tree->node, !client->minimized);
+    if (client->tree) wlr_scene_node_set_enabled(&client->tree->node, !client->minimized);
+    update_xclient_decorations(client);
     wlr_xwayland_surface_set_minimized(client->surface, client->minimized);
     if (client->minimized && focused_xclient == client) focus_xclient(NULL);
 }
@@ -1629,6 +1630,11 @@ static void handle_xwayland_unmap(struct wl_listener *listener, void *data) {
         wlr_scene_node_destroy(&client->tree->node);
         client->tree = NULL;
     }
+    if (client->decoration_tree) {
+        wlr_scene_node_destroy(&client->decoration_tree->node);
+        client->decoration_tree = NULL;
+    }
+    arrange(client->output);
 }
 
 static void handle_xwayland_destroy(struct wl_listener *listener, void *data) {

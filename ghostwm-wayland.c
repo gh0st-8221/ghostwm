@@ -201,6 +201,7 @@ static void update_client_decorations(Client *client);
 static void reset_idle_timer(void);
 static void open_menu(void);
 static void reorder_outputs(void);
+static Output *output_target(Output *from, const char *argument);
 static void focus_xclient(XClient *client);
 
 static char *trim(char *value) {
@@ -601,7 +602,7 @@ static void load_config(void) {
 }
 
 static void focus_direction(int direction) {
-    if (!focused) return;
+    if (!focused && !focused_xclient) return;
     double cx = focused->x + focused->width / 2.0;
     double cy = focused->y + focused->height / 2.0;
     Client *client;
@@ -624,7 +625,7 @@ static void focus_direction(int direction) {
 }
 
 static void move_direction(int direction) {
-    if (!focused) return;
+    if (!focused && !focused_xclient) return;
     Client *target = NULL;
     double cx = focused->x + focused->width / 2.0;
     double cy = focused->y + focused->height / 2.0;
@@ -643,7 +644,33 @@ static void move_direction(int direction) {
             score_best = score;
         }
     }
-    if (!target) return;
+    if (!target) {
+        Output *source = focused ? focused->output : focused_xclient->output;
+        Output *destination = output_target(source, direction == 0 ? "left" : direction == 1 ? "right" : direction == 2 ? "up" : "down");
+        if (destination && focused) move_to_output(focused, destination);
+        else if (destination && focused_xclient) {
+            XClient *moving = focused_xclient;
+            int width, height, ox, oy;
+            if (output_geometry(destination, &width, &height, &ox, &oy)) {
+                moving->output = destination;
+                moving->workspace = destination->workspace;
+                place_xclient(moving, (width - moving->width) / 2, (height - moving->height) / 2, moving->width, moving->height);
+                arrange(source);
+                arrange(destination);
+                focus_xclient(moving);
+            }
+        }
+        return;
+    }
+    if (focused_xclient) {
+        XClient *moving = focused_xclient;
+        int x = moving->x, y = moving->y;
+        moving->x = target->x;
+        moving->y = target->y;
+        wlr_xwayland_surface_configure(moving->surface, moving->x, moving->y, moving->width, moving->height);
+        place_client(target, x - (target->output ? ({ int w,h,ox,oy; output_geometry(target->output,&w,&h,&ox,&oy); ox; }) : 0), y, target->width, target->height);
+        return;
+    }
     int x = focused->x;
     int y = focused->y;
     int width = focused->width;
@@ -997,6 +1024,7 @@ static void update_drag(void) {
     if (!output_geometry(drag_client->output, &width, &height, &ox, &oy)) return;
     int dx = (int)(cursor->x - drag_start_x);
     int dy = (int)(cursor->y - drag_start_y);
+    if (drag_mode == 1 && drag_client->output->tiling && !drag_client->floating) return;
     int x = drag_origin_x;
     int y = drag_origin_y;
     int w = drag_origin_width;
@@ -1056,7 +1084,7 @@ static void handle_cursor_button(struct wl_listener *listener, void *data) {
     if (event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
         struct wlr_keyboard *keyboard = wlr_seat_get_keyboard(seat);
         uint32_t modifiers = keyboard ? wlr_keyboard_get_modifiers(keyboard) : 0;
-        if (client && (modifiers & WLR_MODIFIER_ALT) && (event->button == BTN_LEFT || event->button == BTN_RIGHT)) {
+        if (client && (modifiers & WLR_MODIFIER_ALT) && (event->button == BTN_LEFT || (event->button == BTN_RIGHT && (!client->output->tiling || client->floating)))) {
             focus_client(client);
             drag_client = client;
             drag_mode = event->button == BTN_LEFT ? 1 : 2;
@@ -1074,8 +1102,34 @@ static void handle_cursor_button(struct wl_listener *listener, void *data) {
             wl_list_for_each(xclient, &xclients, link) if (xclient->surface->surface == surface_node->surface) focus_xclient(xclient);
         }
     } else if (drag_mode && ((drag_mode == 1 && event->button == BTN_LEFT) || (drag_mode == 2 && event->button == BTN_RIGHT))) {
+        Client *dragged = drag_client;
+        int mode = drag_mode;
         drag_mode = 0;
         drag_client = NULL;
+        if (dragged && mode == 1) {
+            Output *target_output = output_at(cursor->x, cursor->y);
+            if (target_output && target_output != dragged->output) {
+                move_to_output(dragged, target_output);
+            } else if (dragged->output->tiling && !dragged->floating) {
+                double tx, ty;
+                struct wlr_scene_node *target_node = wlr_scene_node_at(&scene->tree.node, cursor->x, cursor->y, &tx, &ty);
+                struct wlr_scene_surface *target_surface = target_node ? wlr_scene_surface_from_node(target_node) : NULL;
+                Client *target = target_surface ? client_from_surface(target_surface->surface) : NULL;
+                if (target && target != dragged) {
+                    struct wl_list *a = &dragged->link;
+                    struct wl_list *b = &target->link;
+                    struct wl_list tmp;
+                    wl_list_insert(a, &tmp);
+                    wl_list_remove(a);
+                    wl_list_insert(b, a);
+                    wl_list_remove(b);
+                    wl_list_insert(&tmp, b);
+                    wl_list_remove(&tmp);
+                }
+            }
+            arrange(dragged->output);
+            focus_client(dragged);
+        }
         return;
     }
     wlr_seat_pointer_notify_button(seat, event->time_msec, event->button, event->state);

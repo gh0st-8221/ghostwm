@@ -135,6 +135,7 @@ static int drag_origin_height;
 static Client *drag_client;
 static uint64_t focus_counter;
 static int workspace_count = 4;
+static int autostart_started;
 static int border_width = 1;
 static int default_width = 1920;
 static int default_height = 1080;
@@ -951,6 +952,10 @@ static void handle_xwayland_ready(struct wl_listener *listener, void *data) {
     (void)data;
     wlr_xwayland_set_seat(xwayland, seat);
     if (xwayland->display_name) setenv("DISPLAY", xwayland->display_name, 1);
+    if (!autostart_started) {
+        run_autostart();
+        autostart_started = 1;
+    }
 }
 
 static void handle_sigusr1(int signal_number, void *data) {
@@ -1015,7 +1020,7 @@ int main(void) {
     wl_signal_add(&backend->events.new_input, &new_input);
     wl_signal_add(&xdg_shell->events.new_toplevel, &new_xdg_toplevel);
     unsetenv("DISPLAY");
-    xwayland = wlr_xwayland_create(display, compositor, true);
+    xwayland = wlr_xwayland_create(display, compositor, false);
     if (xwayland) {
         static struct wl_listener xwayland_ready;
         xwayland_ready.notify = handle_xwayland_ready;
@@ -1028,7 +1033,10 @@ int main(void) {
     setenv("WAYLAND_DISPLAY", socket, 1);
     if (!wlr_backend_start(backend)) return 1;
     if (setup_command[0]) spawn_command(setup_command);
-    run_autostart();
+    if (!xwayland) {
+        run_autostart();
+        autostart_started = 1;
+    }
     wl_event_loop_add_signal(event_loop, SIGUSR1, handle_sigusr1, NULL);
     wl_display_run(display);
     wl_display_destroy_clients(display);

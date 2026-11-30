@@ -2329,12 +2329,8 @@ static void handle_toplevel_destroy(struct wl_listener *listener, void *data) {
         drag_mode = 0;
     }
     if (focused == client) focus_client(NULL);
-    if (client->associated) {
-        wl_list_remove(&client->map.link);
-        wl_list_remove(&client->unmap.link);
-    }
-    wl_list_remove(&client->associate.link);
-    wl_list_remove(&client->dissociate.link);
+    wl_list_remove(&client->map.link);
+    wl_list_remove(&client->unmap.link);
     wl_list_remove(&client->destroy.link);
     wl_list_remove(&client->request_fullscreen.link);
     wl_list_remove(&client->request_move.link);

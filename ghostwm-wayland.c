@@ -232,6 +232,7 @@ static struct wlr_allocator *allocator;
 static struct wlr_output_layout *output_layout;
 static struct wlr_output_manager_v1 *output_manager;
 static struct wlr_output_power_manager_v1 *power_manager;
+static struct wlr_xdg_output_manager_v1 *xdg_output_manager;
 static struct wl_listener output_manager_apply;
 static struct wl_listener output_manager_test;
 static struct wl_listener power_manager_set_mode;
@@ -3390,8 +3391,8 @@ int main(void) {
     decoration_manager = wlr_xdg_decoration_manager_v1_create(display);
     output_manager = wlr_output_manager_v1_create(display);
     power_manager = wlr_output_power_manager_v1_create(display);
-    if (!xdg_shell || !layer_shell || !decoration_manager || !output_manager) return 1;
-    wlr_xdg_output_manager_v1_create(display, output_layout);
+    xdg_output_manager = wlr_xdg_output_manager_v1_create(display, output_layout);
+    if (!xdg_shell || !layer_shell || !decoration_manager || !output_manager || !power_manager || !xdg_output_manager) return 1;
     new_layer_surface.notify = handle_new_layer_surface;
     wl_signal_add(&layer_shell->events.new_surface, &new_layer_surface);
     new_decoration.notify = handle_new_decoration;

@@ -11,7 +11,6 @@
 #include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_output_layout.h>
 #include <wlr/types/wlr_output_management_v1.h>
-#include <wlr/types/wlr_output_power_management_v1.h>
 #include <wlr/types/wlr_xdg_output_v1.h>
 #include <wlr/types/wlr_scene.h>
 #include <wlr/types/wlr_seat.h>
@@ -231,11 +230,9 @@ static struct wlr_compositor *compositor;
 static struct wlr_allocator *allocator;
 static struct wlr_output_layout *output_layout;
 static struct wlr_output_manager_v1 *output_manager;
-static struct wlr_output_power_manager_v1 *power_manager;
 static struct wlr_xdg_output_manager_v1 *xdg_output_manager;
 static struct wl_listener output_manager_apply;
 static struct wl_listener output_manager_test;
-static struct wl_listener power_manager_set_mode;
 static struct wlr_scene *scene;
 static struct wlr_scene_tree *background_tree;
 static struct wlr_scene_tree *layer_groups[4];
@@ -3266,12 +3263,6 @@ static void handle_output_manager_apply(struct wl_listener *listener, void *data
     wlr_output_configuration_v1_destroy(configuration);
 }
 
-static void handle_power_manager_set_mode(struct wl_listener *listener, void *data) {
-    (void)listener;
-    struct wlr_output_power_v1_set_mode_event *event = data;
-    set_output_power(output_by_wlr(event->output), event->mode == ZWLR_OUTPUT_POWER_V1_MODE_ON);
-}
-
 static void handle_idle_inhibitor_destroy(struct wl_listener *listener, void *data) {
     (void)data;
     IdleInhibitor *state = wl_container_of(listener, state, destroy);
@@ -3390,9 +3381,8 @@ int main(void) {
     layer_shell = wlr_layer_shell_v1_create(display, 4);
     decoration_manager = wlr_xdg_decoration_manager_v1_create(display);
     output_manager = wlr_output_manager_v1_create(display);
-    power_manager = wlr_output_power_manager_v1_create(display);
     xdg_output_manager = wlr_xdg_output_manager_v1_create(display, output_layout);
-    if (!xdg_shell || !layer_shell || !decoration_manager || !output_manager || !power_manager || !xdg_output_manager) return 1;
+    if (!xdg_shell || !layer_shell || !decoration_manager || !output_manager || !xdg_output_manager) return 1;
     new_layer_surface.notify = handle_new_layer_surface;
     wl_signal_add(&layer_shell->events.new_surface, &new_layer_surface);
     new_decoration.notify = handle_new_decoration;
@@ -3420,10 +3410,6 @@ int main(void) {
         output_manager_test.notify = handle_output_manager_test;
         wl_signal_add(&output_manager->events.apply, &output_manager_apply);
         wl_signal_add(&output_manager->events.test, &output_manager_test);
-    }
-    if (power_manager) {
-        power_manager_set_mode.notify = handle_power_manager_set_mode;
-        wl_signal_add(&power_manager->events.set_mode, &power_manager_set_mode);
     }
     new_output.notify = handle_new_output;
     new_input.notify = handle_new_input;

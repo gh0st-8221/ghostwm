@@ -68,6 +68,8 @@ struct XClient {
     struct wl_list link;
     struct wlr_xwayland_surface *surface;
     struct wlr_scene_tree *tree;
+    struct wlr_scene_tree *decoration_tree;
+    struct wlr_scene_rect *borders[4];
     Output *output;
     int x;
     int y;
@@ -250,6 +252,25 @@ static int xclient_visible(XClient *client) {
     return client->surface->mapped && !client->minimized && client->output && client->workspace == client->output->workspace;
 }
 
+static void update_xclient_decorations(XClient *client) {
+    if (!client || !client->decoration_tree) return;
+    int bw = client->fullscreen ? 0 : border_width;
+    wlr_scene_node_set_position(&client->decoration_tree->node, client->x - bw, client->y - bw);
+    wlr_scene_node_set_enabled(&client->decoration_tree->node, client->surface->mapped && !client->minimized && bw > 0);
+    float color[4];
+    rgba(client == focused_xclient ? color_focus : color_border, color);
+    for (int i = 0; i < 4; i++) wlr_scene_rect_set_color(client->borders[i], color);
+    wlr_scene_rect_set_size(client->borders[0], client->width + 2 * bw, bw);
+    wlr_scene_rect_set_size(client->borders[1], client->width + 2 * bw, bw);
+    wlr_scene_rect_set_size(client->borders[2], bw, client->height);
+    wlr_scene_rect_set_size(client->borders[3], bw, client->height);
+    wlr_scene_node_set_position(&client->borders[0]->node, 0, 0);
+    wlr_scene_node_set_position(&client->borders[1]->node, 0, client->height + bw);
+    wlr_scene_node_set_position(&client->borders[2]->node, 0, bw);
+    wlr_scene_node_set_position(&client->borders[3]->node, client->width + bw, bw);
+    wlr_scene_node_raise_to_top(&client->decoration_tree->node);
+}
+
 static void place_xclient(XClient *client, int x, int y, int width, int height) {
     int ox = 0, oy = 0, ow, oh;
     if (client->output) output_geometry(client->output, &ow, &oh, &ox, &oy);
@@ -259,6 +280,7 @@ static void place_xclient(XClient *client, int x, int y, int width, int height) 
     client->height = clamp_int(height, 80, 16000);
     wlr_xwayland_surface_configure(client->surface, client->x, client->y, client->width, client->height);
     if (client->tree) wlr_scene_node_set_position(&client->tree->node, client->x, client->y);
+    update_xclient_decorations(client);
 }
 
 static int output_geometry(Output *output, int *width, int *height, int *x, int *y) {
@@ -1398,7 +1420,10 @@ static void focus_xclient(XClient *client) {
         wlr_xdg_toplevel_set_activated(focused->xdg, false);
         focused = NULL;
     }
-    if (focused_xclient && focused_xclient != client) wlr_xwayland_surface_activate(focused_xclient->surface, false);
+    if (focused_xclient && focused_xclient != client) {
+        wlr_xwayland_surface_activate(focused_xclient->surface, false);
+        update_xclient_decorations(focused_xclient);
+    }
     focused_xclient = client;
     if (!client) {
         Client *fallback = first_output() ? current_client(first_output()) : NULL;
@@ -1413,8 +1438,11 @@ static void focus_xclient(XClient *client) {
     }
     client->focus_order = ++focus_counter;
     wlr_scene_node_raise_to_top(&client->tree->node);
+    update_xclient_decorations(client);
     wlr_xwayland_surface_activate(client->surface, true);
-    wlr_seat_keyboard_notify_enter(seat, client->surface->surface, NULL, 0, NULL);
+    struct wlr_keyboard *keyboard = wlr_seat_get_keyboard(seat);
+    if (keyboard) wlr_seat_keyboard_notify_enter(seat, client->surface->surface, keyboard->keycodes, keyboard->num_keycodes, &keyboard->modifiers);
+    else wlr_seat_keyboard_notify_enter(seat, client->surface->surface, NULL, 0, NULL);
 }
 
 static void handle_xwayland_map(struct wl_listener *listener, void *data) {
@@ -1423,6 +1451,24 @@ static void handle_xwayland_map(struct wl_listener *listener, void *data) {
     if (!client->surface->surface) return;
     client->tree = wlr_scene_subsurface_tree_create(&scene->tree, client->surface->surface);
     if (!client->tree) return;
+    client->decoration_tree = wlr_scene_tree_create(&scene->tree);
+    if (!client->decoration_tree) {
+        wlr_scene_node_destroy(&client->tree->node);
+        client->tree = NULL;
+        return;
+    }
+    float border_color[4];
+    rgba(color_border, border_color);
+    for (int i = 0; i < 4; i++) {
+        client->borders[i] = wlr_scene_rect_create(client->decoration_tree, 1, 1, border_color);
+        if (!client->borders[i]) {
+            wlr_scene_node_destroy(&client->decoration_tree->node);
+            wlr_scene_node_destroy(&client->tree->node);
+            client->decoration_tree = NULL;
+            client->tree = NULL;
+            return;
+        }
+    }
     client->output = output_at(client->surface->x, client->surface->y);
     client->workspace = client->output ? client->output->workspace : 0;
     client->x = client->surface->x;
@@ -1435,6 +1481,7 @@ static void handle_xwayland_map(struct wl_listener *listener, void *data) {
     client->old_height = client->height;
     wlr_scene_node_set_position(&client->tree->node, client->x, client->y);
     wlr_scene_node_set_enabled(&client->tree->node, !client->surface->minimized);
+    update_xclient_decorations(client);
     arrange(client->output);
     focus_xclient(client);
 }
@@ -1451,6 +1498,7 @@ static void handle_xwayland_request_configure(struct wl_listener *listener, void
     }
     wlr_xwayland_surface_configure(client->surface, client->x, client->y, client->width, client->height);
     if (client->tree) wlr_scene_node_set_position(&client->tree->node, client->x, client->y);
+    update_xclient_decorations(client);
 }
 
 static void handle_xwayland_request_fullscreen(struct wl_listener *listener, void *data) {
@@ -1509,6 +1557,7 @@ static void handle_xwayland_destroy(struct wl_listener *listener, void *data) {
     XClient *client = wl_container_of(listener, client, destroy);
     if (focused_xclient == client) focus_xclient(NULL);
     if (client->tree) wlr_scene_node_destroy(&client->tree->node);
+    if (client->decoration_tree) wlr_scene_node_destroy(&client->decoration_tree->node);
     wl_list_remove(&client->map.link);
     wl_list_remove(&client->unmap.link);
     wl_list_remove(&client->destroy.link);

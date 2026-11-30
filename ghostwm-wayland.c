@@ -637,6 +637,7 @@ static void focus_client(Client *client) {
         update_shortcuts_inhibitors(NULL);
         return;
     }
+    if (locked) return;
     if (client->workspace != client->output->workspace) {
         client->output->workspace = client->workspace;
         arrange(client->output);
@@ -1562,6 +1563,7 @@ static void destroy_xclient_foreign(XClient *client) {
 }
 
 static void execute_command(const char *command) {
+    if (locked) return;
     Output *output = output_at(cursor->x, cursor->y);
     Client *client = current_client(output);
     XClient *xclient = current_xclient(output);
@@ -1663,7 +1665,7 @@ static void handle_key(struct wl_listener *listener, void *data) {
     int count = xkb_state_key_get_syms(keyboard->xkb_state, event->keycode + 8, &symbols);
     int handled = 0;
     if (idle_notifier) wlr_idle_notifier_v1_notify_activity(idle_notifier, seat);
-    if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED && !shortcuts_inhibited()) {
+    if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED && !shortcuts_inhibited() && !locked) {
         for (int i = 0; i < count; i++) {
             for (size_t j = 0; j < keybinding_count; j++) {
                 if (symbols[i] == keybindings[j].symbol && modifiers == keybindings[j].modifiers) {
@@ -2089,6 +2091,7 @@ static void handle_output_destroy(struct wl_listener *listener, void *data) {
         }
     }
     if (output->background) wlr_scene_node_destroy(&output->background->node);
+    if (output->lock_background) wlr_scene_node_destroy(&output->lock_background->node);
     for (int i = 0; i < 4; i++) if (output->layer_trees[i]) wlr_scene_node_destroy(&output->layer_trees[i]->node);
     free(output);
     if (fallback) {
@@ -2107,6 +2110,7 @@ static void handle_output_destroy(struct wl_listener *listener, void *data) {
         wlr_seat_keyboard_notify_clear_focus(seat);
     }
     publish_output_configuration();
+    update_lock_backgrounds();
 }
 
 static void handle_new_output(struct wl_listener *listener, void *data) {
@@ -2348,6 +2352,7 @@ static void handle_new_toplevel(struct wl_listener *listener, void *data) {
 }
 
 static void focus_xclient(XClient *client) {
+    if (locked && client) return;
     if (focused) {
         wlr_xdg_toplevel_set_activated(focused->xdg, false);
         if (focused->foreign) wlr_foreign_toplevel_handle_v1_set_activated(focused->foreign, false);
@@ -2798,6 +2803,160 @@ static void handle_decoration_destroy(struct wl_listener *listener, void *data) 
     free(decoration);
 }
 
+static void update_lock_backgrounds(void) {
+    if (!locked || !lock_tree) return;
+    Output *output;
+    wl_list_for_each(output, &outputs, link) {
+        int width, height, x, y;
+        if (!output_geometry(output, &width, &height, &x, &y)) continue;
+        if (!output->lock_background) {
+            float black[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+            output->lock_background = wlr_scene_rect_create(lock_tree, width, height, black);
+        }
+        if (output->lock_background) {
+            wlr_scene_rect_set_size(output->lock_background, width, height);
+            wlr_scene_node_set_position(&output->lock_background->node, x, y);
+        }
+    }
+}
+
+static void focus_lock_surface(LockSurface *surface) {
+    if (!surface || !surface->surface || !surface->surface->surface) return;
+    struct wlr_keyboard *keyboard = wlr_seat_get_keyboard(seat);
+    if (keyboard) wlr_seat_keyboard_notify_enter(seat, surface->surface->surface, keyboard->keycodes, keyboard->num_keycodes, &keyboard->modifiers);
+    else wlr_seat_keyboard_notify_enter(seat, surface->surface->surface, NULL, 0, NULL);
+    update_shortcuts_inhibitors(surface->surface->surface);
+}
+
+static void handle_lock_surface_commit(struct wl_listener *listener, void *data) {
+    (void)data;
+    LockSurface *surface = wl_container_of(listener, surface, commit);
+    if (!surface->output || !surface->tree) return;
+    int width, height, x, y;
+    if (!output_geometry(surface->output, &width, &height, &x, &y)) return;
+    if (surface->surface->current.width != (uint32_t)width || surface->surface->current.height != (uint32_t)height) {
+        wlr_session_lock_surface_v1_configure(surface->surface, width, height);
+    }
+    wlr_scene_node_set_position(&surface->tree->node, x, y);
+    wlr_scene_node_set_enabled(&surface->tree->node, true);
+    focus_lock_surface(surface);
+}
+
+static void handle_lock_surface_destroy(struct wl_listener *listener, void *data) {
+    (void)data;
+    LockSurface *surface = wl_container_of(listener, surface, destroy);
+    wl_list_remove(&surface->commit.link);
+    wl_list_remove(&surface->destroy.link);
+    wl_list_remove(&surface->link);
+    if (surface->tree) wlr_scene_node_destroy(&surface->tree->node);
+    free(surface);
+}
+
+static void handle_lock_new_surface(struct wl_listener *listener, void *data) {
+    (void)listener;
+    struct wlr_session_lock_surface_v1 *lock_surface = data;
+    Output *output = output_by_wlr(lock_surface->output);
+    if (!output) output = first_output();
+    if (!output) return;
+    int width, height, x, y;
+    if (!output_geometry(output, &width, &height, &x, &y)) return;
+    wlr_session_lock_surface_v1_configure(lock_surface, width, height);
+    LockSurface *surface = calloc(1, sizeof(*surface));
+    if (!surface) return;
+    surface->surface = lock_surface;
+    surface->output = output;
+    surface->tree = wlr_scene_subsurface_tree_create(lock_tree, lock_surface->surface);
+    if (!surface->tree) {
+        free(surface);
+        return;
+    }
+    wlr_scene_node_set_position(&surface->tree->node, x, y);
+    surface->commit.notify = handle_lock_surface_commit;
+    surface->destroy.notify = handle_lock_surface_destroy;
+    wl_signal_add(&lock_surface->surface->events.commit, &surface->commit);
+    wl_signal_add(&lock_surface->events.destroy, &surface->destroy);
+    wl_list_insert(&lock_surfaces, &surface->link);
+    focus_lock_surface(surface);
+}
+
+static void finish_session_lock(int destroy_lock) {
+    struct wlr_session_lock_v1 *lock = session_lock;
+    if (!lock) return;
+    locked = 0;
+    wl_list_remove(&lock_new_surface.link);
+    wl_list_remove(&lock_unlock.link);
+    wl_list_remove(&lock_destroy.link);
+    LockSurface *surface, *temporary;
+    wl_list_for_each_safe(surface, temporary, &lock_surfaces, link) {
+        wl_list_remove(&surface->commit.link);
+        wl_list_remove(&surface->destroy.link);
+        wl_list_remove(&surface->link);
+        if (surface->tree) wlr_scene_node_destroy(&surface->tree->node);
+        free(surface);
+    }
+    Output *output;
+    wl_list_for_each(output, &outputs, link) output->lock_background = NULL;
+    if (lock_tree) {
+        wlr_scene_node_destroy(&lock_tree->node);
+        lock_tree = NULL;
+    }
+    session_lock = NULL;
+    if (destroy_lock) wlr_session_lock_v1_destroy(lock);
+    update_shortcuts_inhibitors(NULL);
+    Output *target = output_at(cursor->x, cursor->y);
+    Client *client = current_client(target);
+    XClient *xclient = current_xclient(target);
+    if (xclient && (!client || xclient->focus_order > client->focus_order)) {
+        focus_xclient(xclient);
+        warp_xclient(xclient);
+    } else if (client) {
+        focus_client(client);
+        warp_client(client);
+    } else {
+        wlr_seat_keyboard_notify_clear_focus(seat);
+    }
+}
+
+static void handle_lock_unlock(struct wl_listener *listener, void *data) {
+    (void)listener;
+    (void)data;
+    finish_session_lock(1);
+}
+
+static void handle_lock_destroy(struct wl_listener *listener, void *data) {
+    (void)listener;
+    (void)data;
+    finish_session_lock(0);
+}
+
+static void handle_new_lock(struct wl_listener *listener, void *data) {
+    (void)listener;
+    struct wlr_session_lock_v1 *lock = data;
+    if (session_lock) {
+        wlr_session_lock_v1_destroy(lock);
+        return;
+    }
+    session_lock = lock;
+    locked = 1;
+    lock_tree = wlr_scene_tree_create(&scene->tree);
+    if (!lock_tree) {
+        locked = 0;
+        session_lock = NULL;
+        wlr_session_lock_v1_destroy(lock);
+        return;
+    }
+    update_lock_backgrounds();
+    lock_new_surface.notify = handle_lock_new_surface;
+    lock_unlock.notify = handle_lock_unlock;
+    lock_destroy.notify = handle_lock_destroy;
+    wl_signal_add(&lock->events.new_surface, &lock_new_surface);
+    wl_signal_add(&lock->events.unlock, &lock_unlock);
+    wl_signal_add(&lock->events.destroy, &lock_destroy);
+    wlr_seat_keyboard_notify_clear_focus(seat);
+    update_shortcuts_inhibitors(NULL);
+    wlr_session_lock_v1_send_locked(lock);
+}
+
 static void handle_activation_request(struct wl_listener *listener, void *data) {
     (void)listener;
     struct wlr_xdg_activation_v1_request_activate_event *event = data;
@@ -2948,6 +3107,7 @@ static void handle_output_manager_apply(struct wl_listener *listener, void *data
         else wlr_output_layout_remove(output_layout, head->state.output);
     }
     wlr_cursor_attach_output_layout(cursor, output_layout);
+    update_lock_backgrounds();
     Output *output;
     wl_list_for_each(output, &outputs, link) {
         configure_layer_surfaces(output);
@@ -3095,13 +3255,16 @@ int main(void) {
     shortcuts_inhibit_manager = wlr_keyboard_shortcuts_inhibit_v1_create(display);
     foreign_manager = wlr_foreign_toplevel_manager_v1_create(display);
     activation_manager = wlr_xdg_activation_v1_create(display);
-    if (!activation_manager || !foreign_manager || !seat || !idle_inhibit_manager || !idle_notifier || !shortcuts_inhibit_manager) return 1;
+    lock_manager = wlr_session_lock_manager_v1_create(display);
+    if (!lock_manager || !activation_manager || !foreign_manager || !seat || !idle_inhibit_manager || !idle_notifier || !shortcuts_inhibit_manager) return 1;
     new_idle_inhibitor.notify = handle_new_idle_inhibitor;
     wl_signal_add(&idle_inhibit_manager->events.new_inhibitor, &new_idle_inhibitor);
     new_shortcuts_inhibitor.notify = handle_new_shortcuts_inhibitor;
     wl_signal_add(&shortcuts_inhibit_manager->events.new_inhibitor, &new_shortcuts_inhibitor);
     activation_request.notify = handle_activation_request;
     wl_signal_add(&activation_manager->events.request_activate, &activation_request);
+    new_lock.notify = handle_new_lock;
+    wl_signal_add(&lock_manager->events.new_lock, &new_lock);
     setup_cursor();
     if (!cursor) return 1;
     if (output_manager) {

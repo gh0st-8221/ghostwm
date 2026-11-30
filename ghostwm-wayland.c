@@ -1025,6 +1025,33 @@ static double directional_score(double dx, double dy, int direction) {
     return primary > 0.5 ? primary + secondary * 2.0 : 1e30;
 }
 
+static void focus_monitor_output(Output *output) {
+    if (!output) return;
+    int width, height, x, y;
+    if (!output_geometry(output, &width, &height, &x, &y)) return;
+    double cx = x + width / 2.0;
+    double cy = y + height / 2.0;
+    wlr_cursor_warp(cursor, NULL, cx, cy);
+    double sx, sy;
+    struct wlr_scene_node *node = wlr_scene_node_at(&scene->tree.node, cx, cy, &sx, &sy);
+    struct wlr_scene_surface *scene_surface = node ? wlr_scene_surface_from_node(node) : NULL;
+    struct wlr_surface *root = scene_surface ? wlr_surface_get_root_surface(scene_surface->surface) : NULL;
+    Client *client = root ? client_from_surface(root) : NULL;
+    XClient *xclient = NULL;
+    if (root && !client) {
+        XClient *candidate;
+        wl_list_for_each(candidate, &xclients, link) if (candidate->surface->surface == root) xclient = candidate;
+    }
+    if (client) focus_client(client);
+    else if (xclient) focus_xclient(xclient);
+    else {
+        client = current_client(output);
+        xclient = current_xclient(output);
+        if (xclient && (!client || xclient->focus_order > client->focus_order)) focus_xclient(xclient);
+        else focus_client(client);
+    }
+}
+
 static void focus_direction(int direction) {
     Output *output = output_at(cursor->x, cursor->y);
     Client *source = current_client(output);
@@ -1071,20 +1098,7 @@ static void focus_direction(int direction) {
         warp_xclient(best_xclient);
     } else {
         Output *next = output_target(output, direction == 0 ? "left" : direction == 1 ? "right" : direction == 2 ? "up" : "down");
-        if (next) {
-            Client *candidate = current_client(next);
-            XClient *x_candidate = current_xclient(next);
-            if (x_candidate && (!candidate || x_candidate->focus_order > candidate->focus_order)) {
-                focus_xclient(x_candidate);
-                warp_xclient(x_candidate);
-            } else if (candidate) {
-                focus_client(candidate);
-                warp_client(candidate);
-            } else {
-                int nw, nh, nx, ny;
-                if (output_geometry(next, &nw, &nh, &nx, &ny)) wlr_cursor_warp(cursor, NULL, nx + nw / 2.0, ny + nh / 2.0);
-            }
-        }
+        if (next) focus_monitor_output(next);
     }
 }
 
@@ -1656,20 +1670,7 @@ static void execute_command(const char *command) {
         else if (target && client) move_to_output(client, target);
     } else if (!strncmp(command, "focus-monitor ", 14)) {
         Output *target = output_target(output, command + 14);
-        if (target) {
-            Client *target_client = current_client(target);
-            XClient *target_xclient = current_xclient(target);
-            if (target_xclient && (!target_client || target_xclient->focus_order > target_client->focus_order)) {
-                focus_xclient(target_xclient);
-                warp_xclient(target_xclient);
-            } else if (target_client) {
-                focus_client(target_client);
-                warp_client(target_client);
-            } else {
-                int width, height, x, y;
-                if (output_geometry(target, &width, &height, &x, &y)) wlr_cursor_warp(cursor, NULL, x + width / 2.0, y + height / 2.0);
-            }
-        }
+        if (target) focus_monitor_output(target);
     } else {
         spawn_command(command);
     }

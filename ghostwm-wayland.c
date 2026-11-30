@@ -571,17 +571,17 @@ static void arrange(Output *output) {
         } else if (client->maximized) {
             place_client(client, area_x, area_y, area_width, area_height);
         } else if (client->floating || !output->tiling) {
-            if (client->width < 100 || client->height < 80) {
-                client->width = clamp_int(default_width, 100, area_width - 40);
-                client->height = clamp_int(default_height, 80, area_height - 40);
-                client->x = area_x + (area_width - client->width) / 2;
-                client->y = area_y + (area_height - client->height) / 2;
+            if (client->fw < 100 || client->fh < 80) {
+                client->fw = clamp_int(default_width, 100, area_width - 40);
+                client->fh = clamp_int(default_height, 80, area_height - 40);
+                client->fx = area_x + (area_width - client->fw) / 2;
+                client->fy = area_y + (area_height - client->fh) / 2;
             }
-            client->x = clamp_int(client->x, area_x, area_x + area_width - 80);
-            client->y = clamp_int(client->y, area_y, area_y + area_height - 60);
-            client->width = clamp_int(client->width, 100, area_x + area_width - client->x);
-            client->height = clamp_int(client->height, 80, area_y + area_height - client->y);
-            place_client(client, client->x, client->y, client->width, client->height);
+            client->fx = clamp_int(client->fx, area_x, area_x + area_width - 80);
+            client->fy = clamp_int(client->fy, area_y, area_y + area_height - 60);
+            client->fw = clamp_int(client->fw, 100, area_x + area_width - client->fx);
+            client->fh = clamp_int(client->fh, 80, area_y + area_height - client->fy);
+            place_client(client, client->fx, client->fy, client->fw, client->fh);
         }
     }
     XClient *xclient;
@@ -597,17 +597,17 @@ static void arrange(Output *output) {
         } else if (xclient->maximized) {
             place_xclient(xclient, area_x, area_y, area_width, area_height);
         } else if (xclient->floating || !output->tiling) {
-            int local_x = xclient->x - ox;
-            int local_y = xclient->y - oy;
-            if (xclient->width < 100 || xclient->height < 80) {
-                xclient->width = clamp_int(default_width, 100, area_width - 40);
-                xclient->height = clamp_int(default_height, 80, area_height - 40);
-                local_x = area_x + (area_width - xclient->width) / 2;
-                local_y = area_y + (area_height - xclient->height) / 2;
+            if (xclient->fw < 100 || xclient->fh < 80) {
+                xclient->fw = clamp_int(default_width, 100, area_width - 40);
+                xclient->fh = clamp_int(default_height, 80, area_height - 40);
+                xclient->fx = area_x + (area_width - xclient->fw) / 2;
+                xclient->fy = area_y + (area_height - xclient->fh) / 2;
             }
-            local_x = clamp_int(local_x, area_x, area_x + area_width - 80);
-            local_y = clamp_int(local_y, area_y, area_y + area_height - 60);
-            place_xclient(xclient, local_x, local_y, clamp_int(xclient->width, 100, area_x + area_width - local_x), clamp_int(xclient->height, 80, area_y + area_height - local_y));
+            xclient->fx = clamp_int(xclient->fx, area_x, area_x + area_width - 80);
+            xclient->fy = clamp_int(xclient->fy, area_y, area_y + area_height - 60);
+            xclient->fw = clamp_int(xclient->fw, 100, area_x + area_width - xclient->fx);
+            xclient->fh = clamp_int(xclient->fh, 80, area_y + area_height - xclient->fy);
+            place_xclient(xclient, ox + xclient->fx, oy + xclient->fy, xclient->fw, xclient->fh);
         }
     }
     for (size_t i = 1; i < count; i++) {

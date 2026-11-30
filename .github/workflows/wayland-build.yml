@@ -1,0 +1,27 @@
+name: Build Wayland compositor
+
+on:
+  push:
+    branches:
+      - wayland-port
+  pull_request:
+    branches:
+      - wayland-port
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:latest
+    steps:
+      - name: Install build dependencies
+        run: |
+          pacman -Syu --noconfirm --needed base-devel pkgconf wlroots0.18 wayland wayland-protocols xkbcommon xorg-xwayland
+      - name: Check wlroots package
+        run: |
+          pkg-config --modversion wlroots-0.18
+      - name: Build
+        run: |
+          make clean
+          make CC=cc WLROOTS_PKG=wlroots-0.18

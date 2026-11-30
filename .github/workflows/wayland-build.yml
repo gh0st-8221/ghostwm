@@ -6,7 +6,7 @@ on:
       - wayland-port
   pull_request:
     branches:
-      - wayland-port
+      - main
   workflow_dispatch:
 
 jobs:

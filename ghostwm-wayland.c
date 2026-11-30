@@ -2089,8 +2089,10 @@ static void handle_output_destroy(struct wl_listener *listener, void *data) {
                 wlr_session_lock_surface_v1_configure(lock_surface->surface, width, height);
                 wlr_scene_node_set_position(&lock_surface->tree->node, x, y);
             }
-        } else if (lock_surface->tree) {
-            wlr_scene_node_set_enabled(&lock_surface->tree->node, false);
+        } else {
+            lock_surface->output = NULL;
+            lock_surface->surface->output = NULL;
+            if (lock_surface->tree) wlr_scene_node_set_enabled(&lock_surface->tree->node, false);
         }
     }
     LayerSurface *layer, *layer_tmp;
@@ -2177,6 +2179,19 @@ static void handle_new_output(struct wl_listener *listener, void *data) {
     if (cursor_manager) wlr_cursor_set_xcursor(cursor, cursor_manager, "left_ptr");
     configure_layer_surfaces(output);
     arrange(output);
+    if (locked) {
+        LockSurface *lock_surface;
+        wl_list_for_each(lock_surface, &lock_surfaces, link) if (!lock_surface->output) {
+            lock_surface->output = output;
+            lock_surface->surface->output = output->wlr;
+            int width, height, x, y;
+            if (output_geometry(output, &width, &height, &x, &y)) {
+                wlr_session_lock_surface_v1_configure(lock_surface->surface, width, height);
+                wlr_scene_node_set_position(&lock_surface->tree->node, x, y);
+                wlr_scene_node_set_enabled(&lock_surface->tree->node, true);
+            }
+        }
+    }
     publish_output_configuration();
     update_lock_backgrounds();
 }

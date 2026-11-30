@@ -43,6 +43,7 @@ typedef struct Client Client;
 typedef struct Output Output;
 typedef struct Keyboard Keyboard;
 typedef struct XClient XClient;
+typedef struct LayerSurface LayerSurface;
 
 struct Client {
     struct wl_list link;
@@ -105,6 +106,15 @@ struct XClient {
     struct wl_listener set_geometry;
 };
 
+struct LayerSurface {
+    struct wl_list link;
+    struct wlr_layer_surface_v1 *surface;
+    struct wlr_scene_layer_surface_v1 *scene;
+    Output *output;
+    struct wl_listener commit;
+    struct wl_listener destroy;
+};
+
 struct Keyboard {
     struct wl_list link;
     struct wlr_keyboard *wlr;
@@ -120,6 +130,7 @@ struct Output {
     struct wl_listener request_state;
     struct wl_listener destroy;
     struct wlr_scene_rect *background;
+    struct wlr_scene_tree *layer_trees[4];
     int workspace;
     int tiling;
     char name[64];
@@ -144,6 +155,11 @@ static struct wl_listener output_manager_apply;
 static struct wl_listener output_manager_test;
 static struct wl_listener power_manager_set_mode;
 static struct wlr_scene *scene;
+static struct wlr_scene_tree *background_tree;
+static struct wlr_scene_tree *layer_groups[4];
+static struct wlr_scene_tree *windows_tree;
+static struct wlr_layer_shell_v1 *layer_shell;
+static struct wl_listener new_layer_surface;
 static struct wlr_xdg_shell *xdg_shell;
 static struct wlr_seat *seat;
 static struct wlr_cursor *cursor;
@@ -163,6 +179,7 @@ static struct wl_list outputs;
 static struct wl_list clients;
 static struct wl_list keyboards;
 static struct wl_list xclients;
+static struct wl_list layer_surfaces;
 static Client *focused;
 static XClient *focused_xclient;
 static struct wlr_surface *pointer_surface;
@@ -220,6 +237,7 @@ static void reset_idle_timer(void);
 static void open_menu(void);
 static void reorder_outputs(void);
 static void publish_output_configuration(void);
+static void configure_layer_surfaces(Output *output);
 static int set_output_power(Output *output, int enabled);
 static Output *output_target(Output *from, const char *argument);
 static void focus_xclient(XClient *client);
@@ -1602,12 +1620,11 @@ static void handle_new_output(struct wl_listener *listener, void *data) {
     output->tiling = 1;
     float bg[4];
     rgba(color_bg, bg);
-    output->background = wlr_scene_rect_create(&scene->tree, 1, 1, bg);
+    output->background = wlr_scene_rect_create(background_tree, 1, 1, bg);
     if (!output->background) {
         free(output);
         return;
     }
-    wlr_scene_node_lower_to_bottom(&output->background->node);
     snprintf(output->name, sizeof(output->name), "%s", wlr->name);
     wl_list_insert(&outputs, &output->link);
     wlr_output_layout_add_auto(output_layout, wlr);
@@ -1692,13 +1709,13 @@ static void handle_new_toplevel(struct wl_listener *listener, void *data) {
     client->width = default_width;
     client->height = default_height;
     client->floating = 0;
-    client->tree = wlr_scene_xdg_surface_create(&scene->tree, toplevel->base);
+    client->tree = wlr_scene_xdg_surface_create(windows_tree, toplevel->base);
     if (!client->tree) {
         free(client);
         return;
     }
     wlr_scene_node_set_enabled(&client->tree->node, false);
-    client->decoration_tree = wlr_scene_tree_create(&scene->tree);
+    client->decoration_tree = wlr_scene_tree_create(windows_tree);
     if (!client->decoration_tree) {
         wlr_scene_node_destroy(&client->tree->node);
         free(client);
@@ -1771,9 +1788,9 @@ static void handle_xwayland_map(struct wl_listener *listener, void *data) {
     (void)data;
     XClient *client = wl_container_of(listener, client, map);
     if (!client->surface->surface) return;
-    client->tree = wlr_scene_subsurface_tree_create(&scene->tree, client->surface->surface);
+    client->tree = wlr_scene_subsurface_tree_create(windows_tree, client->surface->surface);
     if (!client->tree) return;
-    client->decoration_tree = wlr_scene_tree_create(&scene->tree);
+    client->decoration_tree = wlr_scene_tree_create(windows_tree);
     if (!client->decoration_tree) {
         wlr_scene_node_destroy(&client->tree->node);
         client->tree = NULL;
@@ -2141,6 +2158,7 @@ int main(void) {
     wl_list_init(&clients);
     wl_list_init(&keyboards);
     wl_list_init(&xclients);
+    wl_list_init(&layer_surfaces);
     load_config();
     display = wl_display_create();
     if (!display) return 1;
@@ -2157,7 +2175,18 @@ int main(void) {
     wlr_xdg_output_manager_v1_create(display, output_layout);
     scene = wlr_scene_create();
     if (!output_layout || !scene) return 1;
+    background_tree = wlr_scene_tree_create(&scene->tree);
+    layer_groups[0] = wlr_scene_tree_create(&scene->tree);
+    layer_groups[1] = wlr_scene_tree_create(&scene->tree);
+    windows_tree = wlr_scene_tree_create(&scene->tree);
+    layer_groups[2] = wlr_scene_tree_create(&scene->tree);
+    layer_groups[3] = wlr_scene_tree_create(&scene->tree);
+    if (!background_tree || !layer_groups[0] || !layer_groups[1] || !windows_tree || !layer_groups[2] || !layer_groups[3]) return 1;
     wlr_scene_attach_output_layout(scene, output_layout);
+    layer_shell = wlr_layer_shell_v1_create(display, 4);
+    if (!layer_shell) return 1;
+    new_layer_surface.notify = handle_new_layer_surface;
+    wl_signal_add(&layer_shell->events.new_surface, &new_layer_surface);
     compositor = wlr_compositor_create(display, 5, renderer);
     wlr_data_device_manager_create(display);
     xdg_shell = wlr_xdg_shell_create(display, 3);

@@ -75,6 +75,11 @@ struct Client {
     int old_y;
     int old_width;
     int old_height;
+    int max_x;
+    int max_y;
+    int max_width;
+    int max_height;
+    int max_floating;
     int mapped;
     int x;
     int y;
@@ -102,6 +107,11 @@ struct XClient {
     int minimized;
     int maximized;
     int old_floating;
+    int max_x;
+    int max_y;
+    int max_width;
+    int max_height;
+    int max_floating;
     int workspace;
     int floating;
     uint64_t focus_order;
@@ -622,18 +632,18 @@ static void set_client_maximized(Client *client, int maximized) {
         return;
     }
     if (maximized) {
-        client->old_x = client->x;
-        client->old_y = client->y;
-        client->old_width = client->width;
-        client->old_height = client->height;
-        client->old_floating = client->floating;
+        client->max_x = client->x;
+        client->max_y = client->y;
+        client->max_width = client->width;
+        client->max_height = client->height;
+        client->max_floating = client->floating;
         client->floating = 1;
     } else {
-        client->x = client->old_x;
-        client->y = client->old_y;
-        client->width = client->old_width;
-        client->height = client->old_height;
-        client->floating = client->old_floating;
+        client->x = client->max_x;
+        client->y = client->max_y;
+        client->width = client->max_width;
+        client->height = client->max_height;
+        client->floating = client->max_floating;
     }
     client->maximized = maximized;
     wlr_xdg_toplevel_set_maximized(client->xdg, maximized);
@@ -643,18 +653,18 @@ static void set_client_maximized(Client *client, int maximized) {
 static void set_xclient_maximized(XClient *client, int maximized) {
     if (!client || client->maximized == maximized || client->fullscreen) return;
     if (maximized) {
-        client->old_x = client->x;
-        client->old_y = client->y;
-        client->old_width = client->width;
-        client->old_height = client->height;
-        client->old_floating = client->floating;
+        client->max_x = client->x;
+        client->max_y = client->y;
+        client->max_width = client->width;
+        client->max_height = client->height;
+        client->max_floating = client->floating;
         client->floating = 1;
     } else {
-        client->x = client->old_x;
-        client->y = client->old_y;
-        client->width = client->old_width;
-        client->height = client->old_height;
-        client->floating = client->old_floating;
+        client->x = client->max_x;
+        client->y = client->max_y;
+        client->width = client->max_width;
+        client->height = client->max_height;
+        client->floating = client->max_floating;
     }
     client->maximized = maximized;
     wlr_xwayland_surface_set_maximized(client->surface, maximized, maximized);

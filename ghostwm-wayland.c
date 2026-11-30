@@ -103,7 +103,6 @@ static struct wlr_compositor *compositor;
 static struct wlr_allocator *allocator;
 static struct wlr_output_layout *output_layout;
 static struct wlr_scene *scene;
-static struct wlr_scene_tree *background_tree;
 static struct wlr_xdg_shell *xdg_shell;
 static struct wlr_seat *seat;
 static struct wlr_cursor *cursor;
@@ -128,27 +127,19 @@ static int workspace_count = 4;
 static int border_width = 1;
 static int default_width = 1920;
 static int default_height = 1080;
-static int running = 1;
-static int reload_requested;
-static int drag_mode;
-static double drag_x;
-static double drag_y;
-static int drag_cx;
-static int drag_cy;
-static Client *drag_client;
 static KeyBinding keybindings[MAX_KEYS];
 static size_t keybinding_count;
 static char *autostart[MAX_AUTOSTART];
 static size_t autostart_count;
 static char setup_command[1024];
 static char default_monitor[64];
-static char socket_name[128];
 
 static void arrange(Output *output);
 static void focus_client(Client *client);
 static void switch_workspace(Output *output, int workspace);
 static void execute_command(const char *command);
 static void focus_xclient(XClient *client);
+static void reload_config(void);
 
 static char *trim(char *value) {
     while (*value == ' ' || *value == '\t') value++;
@@ -879,14 +870,10 @@ static void handle_xwayland_ready(struct wl_listener *listener, void *data) {
     if (xwayland->display_name) setenv("DISPLAY", xwayland->display_name, 1);
 }
 
-static void handle_reload_signal(void) {
-    reload_requested = 1;
-}
-
 static void handle_sigusr1(int signal_number, void *data) {
     (void)signal_number;
     (void)data;
-    handle_reload_signal();
+    reload_config();
 }
 
 static void reload_config(void) {
@@ -954,7 +941,6 @@ int main(void) {
     }
     const char *socket = wl_display_add_socket_auto(display);
     if (!socket) return 1;
-    snprintf(socket_name, sizeof(socket_name), "%s", socket);
     setenv("WAYLAND_DISPLAY", socket, 1);
     if (!wlr_backend_start(backend)) return 1;
     if (setup_command[0]) spawn_command(setup_command);

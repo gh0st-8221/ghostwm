@@ -1891,7 +1891,7 @@ static void notify_pointer_focus(uint32_t time_msec) {
     double sx = 0;
     double sy = 0;
     struct wlr_scene_node *node = wlr_scene_node_at(&scene->tree.node, cursor->x, cursor->y, &sx, &sy);
-    struct wlr_scene_surface *surface = node ? wlr_scene_surface_from_node(node) : NULL;
+    struct wlr_scene_surface *surface = node ? scene_surface_from_node_018(node) : NULL;
     if (surface && pointer_surface != surface->surface) {
         pointer_surface = surface->surface;
         wlr_seat_pointer_notify_enter(seat, pointer_surface, sx, sy);

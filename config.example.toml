@@ -1,0 +1,44 @@
+[general]
+border_width = 2
+default_width = 1200
+default_height = 800
+workspaces = 9
+sleep_timeout = 600
+
+[colors]
+bg = "0x000000"
+fg = "0xffffff"
+border = "0x303030"
+focus = "0x0000ff"
+
+[monitors]
+setup = "wlr-randr --output DP-1 --mode 2560x1440"
+default = "DP-1"
+order = "DP-1, HDMI-A-1"
+
+[autostart]
+cmd = "waybar"
+cmd = "swaybg -c '#000000'"
+
+[keys]
+"Mod4+f" = "fullscreen"
+"Mod4+q" = "close-window"
+"Mod4+Tab" = "alt-tab"
+"Mod4+t" = "toggle-tiling"
+"Mod4+space" = "toggle-floating"
+"Mod4+h" = "focus-left"
+"Mod4+l" = "focus-right"
+"Mod4+k" = "focus-up"
+"Mod4+j" = "focus-down"
+"Mod4+Shift+h" = "move-left"
+"Mod4+Shift+l" = "move-right"
+"Mod4+Shift+k" = "move-up"
+"Mod4+Shift+j" = "move-down"
+"Mod4+1" = "workspace 1"
+"Mod4+2" = "workspace 2"
+"Mod4+3" = "workspace 3"
+"Mod4+Shift+1" = "move-to-workspace 1"
+"Mod4+Shift+2" = "move-to-workspace 2"
+"Mod4+Shift+3" = "move-to-workspace 3"
+"Mod4+comma" = "focus-monitor prev"
+"Mod4+period" = "focus-monitor next"

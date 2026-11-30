@@ -13,17 +13,46 @@ jobs:
   build:
     runs-on: ubuntu-latest
     container:
-      image: archlinux:latest
+      image: debian:trixie
     steps:
       - name: Check out source
         uses: actions/checkout@v4
       - name: Install build dependencies
         run: |
-          pacman -Syu --noconfirm --needed base-devel git nodejs pkgconf wlroots0.18 wayland wayland-protocols xkbcommon xorg-xwayland
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y build-essential git pkg-config libwlroots-0.18-dev libwayland-dev wayland-protocols libxkbcommon-dev xwayland wayland-utils
+      - name: Fetch wlroots protocol XML
+        run: |
+          git clone --depth 1 https://github.com/swaywm/wlr-protocols.git /tmp/wlr-protocols
       - name: Check wlroots package
         run: |
           pkg-config --modversion wlroots-0.18
       - name: Build
         run: |
           make clean
-          make CC=cc WLROOTS_PKG=wlroots-0.18
+          WLR_PROTOCOLS_DIR=/tmp/wlr-protocols make CC=cc WLROOTS_PKG=wlroots-0.18
+      - name: Start headless compositor and query protocol globals
+        run: |
+          mkdir -p /tmp/ghostwm-runtime
+          chmod 700 /tmp/ghostwm-runtime
+          XDG_RUNTIME_DIR=/tmp/ghostwm-runtime WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_HEADLESS_OUTPUTS=1 WLR_LIBINPUT_NO_DEVICES=1 ./ghostwm-wayland >/tmp/ghostwm.log 2>&1 &
+          compositor_pid=$!
+          trap 'kill "$compositor_pid" 2>/dev/null || true; wait "$compositor_pid" 2>/dev/null || true' EXIT
+          socket=
+          for attempt in $(seq 1 50); do
+            socket=$(find /tmp/ghostwm-runtime -maxdepth 1 -type s -name 'wayland-*' -print -quit)
+            if [ -n "$socket" ]; then
+              break
+            fi
+            sleep 0.1
+          done
+          if [ -z "$socket" ]; then
+            cat /tmp/ghostwm.log
+            exit 1
+          fi
+          XDG_RUNTIME_DIR=/tmp/ghostwm-runtime WAYLAND_DISPLAY=$(basename "$socket") wayland-info >/tmp/ghostwm-wayland-info.txt
+          grep -q 'xdg_wm_base' /tmp/ghostwm-wayland-info.txt
+          grep -q 'zwlr_layer_shell_v1' /tmp/ghostwm-wayland-info.txt
+          grep -q 'ext_session_lock_manager_v1' /tmp/ghostwm-wayland-info.txt
+          grep -q 'zwlr_foreign_toplevel_manager_v1' /tmp/ghostwm-wayland-info.txt
+          grep -q 'zwlr_output_power_manager_v1' /tmp/ghostwm-wayland-info.txt

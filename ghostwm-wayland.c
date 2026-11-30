@@ -601,90 +601,112 @@ static void load_config(void) {
     add_keybinding("Mod4+f", "fullscreen");
 }
 
+static double directional_score(double dx, double dy, int direction) {
+    double primary = direction == 0 ? -dx : direction == 1 ? dx : direction == 2 ? -dy : dy;
+    double secondary = direction < 2 ? fabs(dy) : fabs(dx);
+    return primary > 0.5 ? primary + secondary * 2.0 : 1e30;
+}
+
 static void focus_direction(int direction) {
     if (!focused && !focused_xclient) return;
-    double cx = focused->x + focused->width / 2.0;
-    double cy = focused->y + focused->height / 2.0;
-    Client *client;
-    Client *best = NULL;
+    Output *output = focused ? focused->output : focused_xclient->output;
+    double cx = focused ? focused->x + focused->width / 2.0 : focused_xclient->x + focused_xclient->width / 2.0;
+    double cy = focused ? focused->y + focused->height / 2.0 : focused_xclient->y + focused_xclient->height / 2.0;
     double best_score = 1e30;
+    Client *best_client = NULL;
+    XClient *best_xclient = NULL;
+    Client *client;
     wl_list_for_each(client, &clients, link) {
-        if (client == focused || client->output != focused->output || !client_visible(client)) continue;
+        if (client == focused || client->output != output || !client_visible(client)) continue;
         double dx = client->x + client->width / 2.0 - cx;
         double dy = client->y + client->height / 2.0 - cy;
-        double primary = direction == 0 ? -dx : direction == 1 ? dx : direction == 2 ? -dy : dy;
-        double secondary = direction < 2 ? (dy < 0 ? -dy : dy) : (dx < 0 ? -dx : dx);
-        if (primary <= 0) continue;
-        double score = primary + secondary * 2.0;
+        double score = directional_score(dx, dy, direction);
         if (score < best_score) {
-            best = client;
             best_score = score;
+            best_client = client;
+            best_xclient = NULL;
         }
     }
-    if (best) focus_client(best);
+    XClient *xclient;
+    wl_list_for_each(xclient, &xclients, link) {
+        if (xclient == focused_xclient || xclient->output != output || !xclient_visible(xclient)) continue;
+        double dx = xclient->x + xclient->width / 2.0 - cx;
+        double dy = xclient->y + xclient->height / 2.0 - cy;
+        double score = directional_score(dx, dy, direction);
+        if (score < best_score) {
+            best_score = score;
+            best_client = NULL;
+            best_xclient = xclient;
+        }
+    }
+    if (best_client) focus_client(best_client);
+    else if (best_xclient) focus_xclient(best_xclient);
+    else {
+        Output *next = output_target(output, direction == 0 ? "left" : direction == 1 ? "right" : direction == 2 ? "up" : "down");
+        if (next) {
+            Client *candidate = current_client(next);
+            XClient *x_candidate = NULL;
+            wl_list_for_each(xclient, &xclients, link) {
+                if (xclient->output == next && xclient_visible(xclient) && (!x_candidate || xclient->focus_order > x_candidate->focus_order)) x_candidate = xclient;
+            }
+            if (x_candidate && (!candidate || x_candidate->focus_order > candidate->focus_order)) focus_xclient(x_candidate);
+            else if (candidate) focus_client(candidate);
+        }
+    }
 }
 
 static void move_direction(int direction) {
     if (!focused && !focused_xclient) return;
-    Client *target = NULL;
-    double cx = focused->x + focused->width / 2.0;
-    double cy = focused->y + focused->height / 2.0;
-    double score_best = 1e30;
+    Output *output = focused ? focused->output : focused_xclient->output;
+    double cx = focused ? focused->x + focused->width / 2.0 : focused_xclient->x + focused_xclient->width / 2.0;
+    double cy = focused ? focused->y + focused->height / 2.0 : focused_xclient->y + focused_xclient->height / 2.0;
+    double best_score = 1e30;
+    Client *target_client = NULL;
+    XClient *target_xclient = NULL;
     Client *client;
     wl_list_for_each(client, &clients, link) {
-        if (client == focused || client->output != focused->output || !client_visible(client)) continue;
+        if (client == focused || client->output != output || !client_visible(client)) continue;
         double dx = client->x + client->width / 2.0 - cx;
         double dy = client->y + client->height / 2.0 - cy;
-        double primary = direction == 0 ? -dx : direction == 1 ? dx : direction == 2 ? -dy : dy;
-        double secondary = direction < 2 ? (dy < 0 ? -dy : dy) : (dx < 0 ? -dx : dx);
-        if (primary <= 0) continue;
-        double score = primary + secondary * 2.0;
-        if (score < score_best) {
-            target = client;
-            score_best = score;
+        double score = directional_score(dx, dy, direction);
+        if (score < best_score) {
+            best_score = score;
+            target_client = client;
+            target_xclient = NULL;
         }
     }
-    if (!target) {
-        Output *source = focused ? focused->output : focused_xclient->output;
-        Output *destination = output_target(source, direction == 0 ? "left" : direction == 1 ? "right" : direction == 2 ? "up" : "down");
-        if (destination && focused) move_to_output(focused, destination);
-        else if (destination && focused_xclient) {
+    XClient *xclient;
+    wl_list_for_each(xclient, &xclients, link) {
+        if (xclient == focused_xclient || xclient->output != output || !xclient_visible(xclient)) continue;
+        double dx = xclient->x + xclient->width / 2.0 - cx;
+        double dy = xclient->y + xclient->height / 2.0 - cy;
+        double score = directional_score(dx, dy, direction);
+        if (score < best_score) {
+            best_score = score;
+            target_client = NULL;
+            target_xclient = xclient;
+        }
+    }
+    if (!target_client && !target_xclient) {
+        Output *next = output_target(output, direction == 0 ? "left" : direction == 1 ? "right" : direction == 2 ? "up" : "down");
+        if (!next) return;
+        int width, height, ox, oy;
+        if (!output_geometry(next, &width, &height, &ox, &oy)) return;
+        if (focused) move_to_output(focused, next);
+        else {
             XClient *moving = focused_xclient;
-            int width, height, ox, oy;
-            if (output_geometry(destination, &width, &height, &ox, &oy)) {
-                moving->output = destination;
-                moving->workspace = destination->workspace;
-                place_xclient(moving, (width - moving->width) / 2, (height - moving->height) / 2, moving->width, moving->height);
-                arrange(source);
-                arrange(destination);
-                focus_xclient(moving);
-            }
+            moving->output = next;
+            moving->workspace = next->workspace;
+            place_xclient(moving, (width - moving->width) / 2, (height - moving->height) / 2, moving->width, moving->height);
+            arrange(output);
+            arrange(next);
+            focus_xclient(moving);
         }
         return;
     }
-    if (focused_xclient) {
-        XClient *moving = focused_xclient;
-        int x = moving->x, y = moving->y;
-        moving->x = target->x;
-        moving->y = target->y;
-        wlr_xwayland_surface_configure(moving->surface, moving->x, moving->y, moving->width, moving->height);
-        place_client(target, x - (target->output ? ({ int w,h,ox,oy; output_geometry(target->output,&w,&h,&ox,&oy); ox; }) : 0), y, target->width, target->height);
-        return;
-    }
-    int x = focused->x;
-    int y = focused->y;
-    int width = focused->width;
-    int height = focused->height;
-    focused->x = target->x;
-    focused->y = target->y;
-    target->x = x;
-    target->y = y;
-    if (focused->floating) {
-        place_client(focused, focused->x, focused->y, width, height);
-        place_client(target, target->x, target->y, target->width, target->height);
-    } else {
+    if (focused && target_client && !focused->floating && !target_client->floating && output->tiling) {
         struct wl_list *a = &focused->link;
-        struct wl_list *b = &target->link;
+        struct wl_list *b = &target_client->link;
         struct wl_list tmp;
         wl_list_insert(a, &tmp);
         wl_list_remove(a);
@@ -692,8 +714,37 @@ static void move_direction(int direction) {
         wl_list_remove(b);
         wl_list_insert(&tmp, b);
         wl_list_remove(&tmp);
-        arrange(focused->output);
+        arrange(output);
+        focus_client(focused);
+        return;
     }
+    int fx = focused ? focused->x : focused_xclient->x;
+    int fy = focused ? focused->y : focused_xclient->y;
+    int fw = focused ? focused->width : focused_xclient->width;
+    int fh = focused ? focused->height : focused_xclient->height;
+    int tx = target_client ? target_client->x : target_xclient->x;
+    int ty = target_client ? target_client->y : target_xclient->y;
+    int tw = target_client ? target_client->width : target_xclient->width;
+    int th = target_client ? target_client->height : target_xclient->height;
+    if (focused) {
+        focused->floating = 1;
+        place_client(focused, tx, ty, fw, fh);
+    } else {
+        focused_xclient->floating = 1;
+        int width, height, ox, oy;
+        output_geometry(output, &width, &height, &ox, &oy);
+        place_xclient(focused_xclient, tx - ox, ty - oy, fw, fh);
+    }
+    if (target_client) {
+        target_client->floating = 1;
+        place_client(target_client, fx, fy, tw, th);
+    } else {
+        target_xclient->floating = 1;
+        int width, height, ox, oy;
+        output_geometry(output, &width, &height, &ox, &oy);
+        place_xclient(target_xclient, fx - ox, fy - oy, tw, th);
+    }
+    arrange(output);
 }
 
 static Output *output_target(Output *from, const char *argument) {

@@ -109,6 +109,7 @@ struct Output {
     struct wl_listener frame;
     struct wl_listener request_state;
     struct wl_listener destroy;
+    struct wlr_scene_rect *background;
     int workspace;
     int tiling;
     char name[64];
@@ -177,6 +178,8 @@ static char default_monitor[64];
 static Client *menu_clients[256];
 static size_t menu_client_count;
 static struct wl_event_source *menu_source;
+static struct wl_event_source *idle_timer;
+static int outputs_powered_off;
 static int menu_fd = -1;
 static char menu_result[32];
 static size_t menu_result_length;
@@ -188,6 +191,8 @@ static void execute_command(const char *command);
 static void focus_xclient(XClient *client);
 static void reload_config(void);
 static void update_client_decorations(Client *client);
+static void reset_idle_timer(void);
+static void reorder_outputs(void);
 static void focus_xclient(XClient *client);
 
 static char *trim(char *value) {
@@ -309,6 +314,13 @@ static void arrange(Output *output) {
     if (!output) return;
     int width, height, ox, oy;
     if (!output_geometry(output, &width, &height, &ox, &oy)) return;
+    if (output->background) {
+        float bg[4];
+        rgba(color_bg, bg);
+        wlr_scene_rect_set_color(output->background, bg);
+        wlr_scene_rect_set_size(output->background, width, height);
+        wlr_scene_node_set_position(&output->background->node, ox, oy);
+    }
     Client *visible[MAX_CLIENTS];
     size_t count = 0;
     Client *client;
@@ -759,6 +771,7 @@ static void execute_command(const char *command) {
 }
 
 static void handle_key(struct wl_listener *listener, void *data) {
+    reset_idle_timer();
     Keyboard *state = wl_container_of(listener, state, key);
     struct wlr_keyboard_key_event *event = data;
     struct wlr_keyboard *keyboard = state->wlr;
@@ -872,6 +885,7 @@ static void notify_pointer_focus(uint32_t time_msec) {
 
 static void handle_cursor_motion(struct wl_listener *listener, void *data) {
     (void)listener;
+    reset_idle_timer();
     struct wlr_pointer_motion_event *event = data;
     wlr_cursor_move(cursor, &event->pointer->base, event->delta_x, event->delta_y);
     notify_pointer_focus(event->time_msec);
@@ -879,6 +893,7 @@ static void handle_cursor_motion(struct wl_listener *listener, void *data) {
 
 static void handle_cursor_motion_absolute(struct wl_listener *listener, void *data) {
     (void)listener;
+    reset_idle_timer();
     struct wlr_pointer_motion_absolute_event *event = data;
     wlr_cursor_warp_absolute(cursor, &event->pointer->base, event->x, event->y);
     notify_pointer_focus(event->time_msec);
@@ -963,6 +978,7 @@ static void handle_output_destroy(struct wl_listener *listener, void *data) {
     wl_list_remove(&output->frame.link);
     wl_list_remove(&output->request_state.link);
     wl_list_remove(&output->destroy.link);
+    if (output->background) wlr_scene_node_destroy(&output->background->node);
     wl_list_remove(&output->link);
     free(output);
 }
@@ -984,9 +1000,19 @@ static void handle_new_output(struct wl_listener *listener, void *data) {
     output->wlr = wlr;
     output->workspace = 0;
     output->tiling = 1;
+    float bg[4];
+    rgba(color_bg, bg);
+    output->background = wlr_scene_rect_create(&scene->tree, 1, 1, bg);
+    if (!output->background) {
+        wl_list_remove(&output->link);
+        free(output);
+        return;
+    }
+    wlr_scene_node_lower_to_bottom(&output->background->node);
     snprintf(output->name, sizeof(output->name), "%s", wlr->name);
     wl_list_insert(&outputs, &output->link);
     wlr_output_layout_add_auto(output_layout, wlr);
+    reorder_outputs();
     if (default_monitor[0] && !strcmp(default_monitor, output->name)) {
         int width, height, x, y;
         if (output_geometry(output, &width, &height, &x, &y)) wlr_cursor_warp(cursor, NULL, x + width / 2.0, y + height / 2.0);
@@ -1257,6 +1283,83 @@ static void handle_xwayland_ready(struct wl_listener *listener, void *data) {
     }
 }
 
+static int set_output_power(Output *output, int enabled) {
+    struct wlr_output_state state;
+    wlr_output_state_init(&state);
+    wlr_output_state_set_enabled(&state, enabled);
+    bool result = wlr_output_commit_state(output->wlr, &state);
+    wlr_output_state_finish(&state);
+    return result;
+}
+
+static void power_outputs(int enabled) {
+    Output *output;
+    wl_list_for_each(output, &outputs, link) set_output_power(output, enabled);
+    outputs_powered_off = !enabled;
+}
+
+static int idle_timeout(void *data) {
+    (void)data;
+    if (sleep_timeout > 0) power_outputs(0);
+    return 0;
+}
+
+static void reset_idle_timer(void) {
+    if (outputs_powered_off) power_outputs(1);
+    if (idle_timer && sleep_timeout > 0) wl_event_source_timer_update(idle_timer, sleep_timeout * 1000);
+}
+
+static void reorder_outputs(void) {
+    if (!monitor_order[0]) return;
+    Output *ordered[MAX_OUTPUTS];
+    int used[MAX_OUTPUTS] = {0};
+    size_t count = 0;
+    Output *output;
+    char config[sizeof(monitor_order)];
+    snprintf(config, sizeof(config), "%s", monitor_order);
+    char *save = NULL;
+    for (char *token = strtok_r(config, " ,", &save); token && count < MAX_OUTPUTS; token = strtok_r(NULL, " ,", &save)) {
+        int width = 0, height = 0;
+        int has_size = sscanf(token, "%dx%d", &width, &height) == 2;
+        size_t index = 0;
+        wl_list_for_each(output, &outputs, link) {
+            if (index >= MAX_OUTPUTS) break;
+            int match = !strcmp(output->name, token);
+            if (has_size) {
+                int ow, oh, ox, oy;
+                output_geometry(output, &ow, &oh, &ox, &oy);
+                match = ow == width && oh == height;
+            }
+            if (!used[index] && match) {
+                ordered[count++] = output;
+                used[index] = 1;
+                break;
+            }
+            index++;
+        }
+    }
+    size_t index = 0;
+    wl_list_for_each(output, &outputs, link) {
+        if (index < MAX_OUTPUTS && !used[index] && count < MAX_OUTPUTS) ordered[count++] = output;
+        index++;
+    }
+    int max_height = 0;
+    for (size_t i = 0; i < count; i++) {
+        int width, height, x, y;
+        output_geometry(ordered[i], &width, &height, &x, &y);
+        if (height > max_height) max_height = height;
+        wlr_output_layout_remove(output_layout, ordered[i]->wlr);
+    }
+    int x = 0;
+    for (size_t i = 0; i < count; i++) {
+        int width, height, old_x, old_y;
+        output_geometry(ordered[i], &width, &height, &old_x, &old_y);
+        wlr_output_layout_add(output_layout, ordered[i]->wlr, x, (max_height - height) / 2);
+        x += width;
+    }
+    wlr_cursor_attach_output_layout(cursor, output_layout);
+}
+
 static void handle_sigusr1(int signal_number, void *data) {
     (void)signal_number;
     (void)data;
@@ -1265,6 +1368,7 @@ static void handle_sigusr1(int signal_number, void *data) {
 
 static void reload_config(void) {
     load_config();
+    if (idle_timer) wl_event_source_timer_update(idle_timer, sleep_timeout > 0 ? sleep_timeout * 1000 : 0);
     if (setup_command[0]) spawn_command(setup_command);
     Output *output;
     wl_list_for_each(output, &outputs, link) arrange(output);
@@ -1338,6 +1442,8 @@ int main(void) {
         run_autostart();
         autostart_started = 1;
     }
+    idle_timer = wl_event_loop_add_timer(event_loop, idle_timeout, NULL);
+    if (idle_timer && sleep_timeout > 0) wl_event_source_timer_update(idle_timer, sleep_timeout * 1000);
     wl_event_loop_add_signal(event_loop, SIGUSR1, handle_sigusr1, NULL);
     wl_display_run(display);
     wl_display_destroy_clients(display);

@@ -1,0 +1,30 @@
+name: Build Wayland compositor
+
+on:
+  push:
+    branches:
+      - wayland-port
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container:
+      image: debian:trixie
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Install build dependencies
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y build-essential pkg-config libwlroots-0.18-dev libwayland-dev wayland-protocols libxkbcommon-dev
+      - name: Check wlroots package
+        run: |
+          pkg-config --modversion wlroots-0.18
+      - name: Build
+        run: |
+          make clean
+          make CC=cc WLROOTS_PKG=wlroots-0.18

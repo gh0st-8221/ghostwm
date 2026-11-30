@@ -8,6 +8,9 @@
 #include <wlr/types/wlr_data_device.h>
 #include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_output_layout.h>
+#include <wlr/types/wlr_output_management_v1.h>
+#include <wlr/types/wlr_output_power_management_v1.h>
+#include <wlr/types/wlr_xdg_output_v1.h>
 #include <wlr/types/wlr_scene.h>
 #include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_xdg_shell.h>
@@ -136,6 +139,11 @@ static struct wlr_renderer *renderer;
 static struct wlr_compositor *compositor;
 static struct wlr_allocator *allocator;
 static struct wlr_output_layout *output_layout;
+static struct wlr_output_manager_v1 *output_manager;
+static struct wlr_output_power_manager_v1 *power_manager;
+static struct wl_listener output_manager_apply;
+static struct wl_listener output_manager_test;
+static struct wl_listener power_manager_set_mode;
 static struct wlr_scene *scene;
 static struct wlr_xdg_shell *xdg_shell;
 static struct wlr_seat *seat;
@@ -212,6 +220,7 @@ static void update_client_decorations(Client *client);
 static void reset_idle_timer(void);
 static void open_menu(void);
 static void reorder_outputs(void);
+static void publish_output_configuration(void);
 static Output *output_target(Output *from, const char *argument);
 static void focus_xclient(XClient *client);
 
@@ -227,6 +236,12 @@ static int clamp_int(int value, int minimum, int maximum) {
     if (value < minimum) return minimum;
     if (value > maximum) return maximum;
     return value;
+}
+
+static Output *output_by_wlr(struct wlr_output *wlr) {
+    Output *output;
+    wl_list_for_each(output, &outputs, link) if (output->wlr == wlr) return output;
+    return NULL;
 }
 
 static Output *first_output(void) {
@@ -1411,6 +1426,7 @@ static void handle_output_destroy(struct wl_listener *listener, void *data) {
     if (output->background) wlr_scene_node_destroy(&output->background->node);
     free(output);
     if (fallback) arrange(fallback);
+    publish_output_configuration();
 }
 
 static void handle_new_output(struct wl_listener *listener, void *data) {
@@ -1456,6 +1472,7 @@ static void handle_new_output(struct wl_listener *listener, void *data) {
     wl_signal_add(&wlr->events.destroy, &output->destroy);
     wlr_cursor_attach_output_layout(cursor, output_layout);
     arrange(output);
+    publish_output_configuration();
 }
 
 static void handle_toplevel_map(struct wl_listener *listener, void *data) {
@@ -1837,6 +1854,80 @@ static void reorder_outputs(void) {
     wl_list_for_each(output, &outputs, link) arrange(output);
 }
 
+static void publish_output_configuration(void) {
+    if (!output_manager) return;
+    struct wlr_output_configuration_v1 *configuration = wlr_output_configuration_v1_create();
+    if (!configuration) return;
+    Output *output;
+    wl_list_for_each(output, &outputs, link) {
+        struct wlr_output_configuration_head_v1 *head = wlr_output_configuration_head_v1_create(configuration, output->wlr);
+        if (!head) continue;
+        int width, height, x, y;
+        output_geometry(output, &width, &height, &x, &y);
+        head->state.x = x;
+        head->state.y = y;
+    }
+    wlr_output_manager_v1_set_configuration(output_manager, configuration);
+}
+
+static int test_output_configuration(struct wlr_output_configuration_v1 *configuration) {
+    struct wlr_output_configuration_head_v1 *head;
+    wl_list_for_each(head, &configuration->heads, link) {
+        struct wlr_output_state state;
+        wlr_output_state_init(&state);
+        wlr_output_head_v1_state_apply(&head->state, &state);
+        bool valid = wlr_output_test_state(head->state.output, &state);
+        wlr_output_state_finish(&state);
+        if (!valid) return 0;
+    }
+    return 1;
+}
+
+static void handle_output_manager_test(struct wl_listener *listener, void *data) {
+    (void)listener;
+    struct wlr_output_configuration_v1 *configuration = data;
+    if (test_output_configuration(configuration)) wlr_output_configuration_v1_send_succeeded(configuration);
+    else wlr_output_configuration_v1_send_failed(configuration);
+    wlr_output_configuration_v1_destroy(configuration);
+}
+
+static void handle_output_manager_apply(struct wl_listener *listener, void *data) {
+    (void)listener;
+    struct wlr_output_configuration_v1 *configuration = data;
+    if (!test_output_configuration(configuration)) {
+        wlr_output_configuration_v1_send_failed(configuration);
+        wlr_output_configuration_v1_destroy(configuration);
+        return;
+    }
+    struct wlr_output_configuration_head_v1 *head;
+    wl_list_for_each(head, &configuration->heads, link) {
+        struct wlr_output_state state;
+        wlr_output_state_init(&state);
+        wlr_output_head_v1_state_apply(&head->state, &state);
+        bool committed = wlr_output_commit_state(head->state.output, &state);
+        wlr_output_state_finish(&state);
+        if (!committed) {
+            wlr_output_configuration_v1_send_failed(configuration);
+            wlr_output_configuration_v1_destroy(configuration);
+            return;
+        }
+        if (head->state.enabled) wlr_output_layout_add(output_layout, head->state.output, head->state.x, head->state.y);
+        else wlr_output_layout_remove(output_layout, head->state.output);
+    }
+    wlr_cursor_attach_output_layout(cursor, output_layout);
+    Output *output;
+    wl_list_for_each(output, &outputs, link) arrange(output);
+    publish_output_configuration();
+    wlr_output_configuration_v1_send_succeeded(configuration);
+    wlr_output_configuration_v1_destroy(configuration);
+}
+
+static void handle_power_manager_set_mode(struct wl_listener *listener, void *data) {
+    (void)listener;
+    struct wlr_output_power_v1_set_mode_event *event = data;
+    set_output_power(output_by_wlr(event->output), event->mode == ZWLR_OUTPUT_POWER_V1_MODE_ON);
+}
+
 static void handle_sigusr1(int signal_number, void *data) {
     (void)signal_number;
     (void)data;
@@ -1893,6 +1984,9 @@ int main(void) {
     allocator = wlr_allocator_autocreate(backend, renderer);
     if (!allocator) return 1;
     output_layout = wlr_output_layout_create(display);
+    output_manager = wlr_output_manager_v1_create(display);
+    power_manager = wlr_output_power_manager_v1_create(display);
+    wlr_xdg_output_manager_v1_create(display, output_layout);
     scene = wlr_scene_create();
     if (!output_layout || !scene) return 1;
     wlr_scene_attach_output_layout(scene, output_layout);
@@ -1902,6 +1996,12 @@ int main(void) {
     if (!xdg_shell) return 1;
     seat = wlr_seat_create(display, "seat0");
     setup_cursor();
+    output_manager_apply.notify = handle_output_manager_apply;
+    output_manager_test.notify = handle_output_manager_test;
+    wl_signal_add(&output_manager->events.apply, &output_manager_apply);
+    wl_signal_add(&output_manager->events.test, &output_manager_test);
+    power_manager_set_mode.notify = handle_power_manager_set_mode;
+    wl_signal_add(&power_manager->events.set_mode, &power_manager_set_mode);
     new_output.notify = handle_new_output;
     new_input.notify = handle_new_input;
     new_xdg_toplevel.notify = handle_new_toplevel;

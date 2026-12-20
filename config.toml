@@ -1,0 +1,88 @@
+[general]
+border_width = 1
+default_width = 1920
+default_height = 1080
+workspaces = 4
+zoom_min = 0.4
+sleep_timeout = 0
+
+[colors]
+bg = "0x000000"
+fg = "0xffffff"
+border = "0x303030"
+focus = "0x0000ff"
+
+[monitors]
+setup = "xrandr --auto; DP=$(xrandr | awk '$2 ~ /^connected$/ && $1 ~ /^DP/ {print $1; exit}'); HD=$(xrandr | awk '$2 ~ /^connected$/ && $1 ~ /^HDMI/ {print $1; exit}'); [ x$DP != x ] && [ x$HD != x ] && xrandr --output $DP --pos 0x0 --output $HD --pos 2560x310"
+order = "2560x1440 1920x1080"
+default = "2560x1440"
+
+[autostart]
+cmd = "killall dunst; dunst"
+cmd = "setxkbmap -layout us,ua -option grp:win_space_toggle"
+
+[keys]
+Mod4+q = "st"
+Mod4+w = "chromium"
+Mod4+c = "close-window"
+Mod4+d = "rofi -show drun"
+Mod4+p = "playerctl play-pause"
+Mod4+Shift+k = "pkill -9 ghostwm"
+Mod4+Shift+p = "poweroff"
+Mod1+Tab = "alt-tab"
+# Mod4+m+0 = "wpctl set-mute @DEFAULT_AUDIO_SOURCE@ 0 && dunstify -a Mic -u low -r 9998 -t 800 'MIC: MUTED 0'"
+# Mod4+m+1 = "wpctl set-mute @DEFAULT_AUDIO_SOURCE@ 1 && dunstify -a Mic -u low -r 9998 -t 800 'MIC: MUTE 1'"
+Mod4+Shift+r = "killall -USR1 ghostwm"
+Shift+Print = "xscreencopy"
+
+Mod4+1 = "workspace 1"
+Mod4+2 = "workspace 2"
+Mod4+3 = "workspace 3"
+Mod4+4 = "workspace 4"
+Mod4+5 = "workspace 5"
+Mod4+6 = "workspace 6"
+Mod4+7 = "workspace 7"
+Mod4+8 = "workspace 8"
+Mod4+9 = "workspace 9"
+Mod4+0 = "workspace 10"
+Mod4+Shift+1 = "move-to-workspace 1"
+Mod4+Shift+2 = "move-to-workspace 2"
+Mod4+Shift+3 = "move-to-workspace 3"
+Mod4+Shift+4 = "move-to-workspace 4"
+Mod4+Shift+5 = "move-to-workspace 5"
+Mod4+Shift+6 = "move-to-workspace 6"
+Mod4+Shift+7 = "move-to-workspace 7"
+Mod4+Shift+8 = "move-to-workspace 8"
+Mod4+Shift+9 = "move-to-workspace 9"
+Mod4+Shift+10 = "move-to-workspace 10"
+Mod4+Left = "focus-left"
+Mod4+Right = "focus-right"
+Mod4+Up = "focus-up"
+Mod4+Down = "focus-down"
+Mod4+Shift+Left = "move-left"
+Mod4+Shift+Right = "move-right"
+Mod4+Shift+Up = "move-up"
+Mod4+Shift+Down = "move-down"
+
+Mod1+1 = "send-to-monitor 1920x1080"
+Mod1+2 = "send-to-monitor 2560x1440"
+Mod1+Shift+1 = "focus-monitor 1920x1080"
+Mod1+Shift+2 = "focus-monitor 2560x1440"
+
+Mod4+Mod1+Left = "send-to-monitor left"
+Mod4+Mod1+Right = "send-to-monitor right"
+Mod4+Mod1+Up = "send-to-monitor up"
+Mod4+Mod1+Down = "send-to-monitor down"
+Mod4+o = "send-to-monitor next"
+Mod4+l = "headsetcontrol -l 0"
+Mod4+Control+Left = "focus-monitor left"
+Mod4+Control+Right = "focus-monitor right"
+Mod4+Control+Up = "focus-monitor up"
+Mod4+Control+Down = "focus-monitor down"
+
+Mod4+minus = "wpctl set-volume @DEFAULT_AUDIO_SINK@ 1%- && dunstify -a Volume -u low -r 9999 -t 800 'Volume: '$(wpctl get-volume @DEFAULT_AUDIO_SINK@ | awk '{print int($2 * 100)}')'%'"
+Mod4+equal = "wpctl set-volume @DEFAULT_AUDIO_SINK@ 1%+ && dunstify -a Volume -u low -r 9999 -t 800 'Volume: '$(wpctl get-volume @DEFAULT_AUDIO_SINK@ | awk '{print int($2 * 100)}')'%'"
+
+XF86AudioRaiseVolume = "wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 1%+ && dunstify -a Volume -u low -r 9999 -t 800 'Volume: '$(wpctl get-volume @DEFAULT_AUDIO_SINK@ | awk '{print int($2 * 100)}')'%'"
+XF86AudioLowerVolume = "wpctl set-volume @DEFAULT_AUDIO_SINK@ 1%- && dunstify -a Volume -u low -r 9999 -t 800 'Volume: '$(wpctl get-volume @DEFAULT_AUDIO_SINK@ | awk '{print int($2 * 100)}')'%'"
+XF86AudioMute = "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle && dunstify -a Volume -u low -r 9999 -t 800 'Mute: '$(wpctl get-volume @DEFAULT_AUDIO_SINK@ | grep -c MUTED)"

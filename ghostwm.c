@@ -272,8 +272,6 @@ static void arrange_monitors(void) {
         }
     }
     for (int i = 0; i < n && i < MAX_MONITORS && cnt < MAX_MONITORS; i++) if (!used[i]) idx[cnt++] = i;
-    int maxh = 0;
-    for (int k = 0; k < cnt; k++) if (xm[idx[k]].height > maxh) maxh = xm[idx[k]].height;
     char cmd[2048] = "xrandr";
     size_t len = strlen(cmd);
     int x = 0;
@@ -281,7 +279,7 @@ static void arrange_monitors(void) {
         XRRMonitorInfo *mi = &xm[idx[k]];
         char *nm = XGetAtomName(dpy, mi->name);
         if (!nm) continue;
-        int w = snprintf(cmd + len, sizeof(cmd) - len, " --output '%.40s' --pos %dx%d", nm, x, (maxh - mi->height) / 2);
+        int w = snprintf(cmd + len, sizeof(cmd) - len, " --output '%.40s' --pos %dx%d", nm, x, 0);
         if (w > 0) len += (size_t)w;
         x += mi->width;
         XFree(nm);
